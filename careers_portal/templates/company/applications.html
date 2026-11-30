@@ -1,0 +1,231 @@
+
+{% extends 'company/base.html' %}
+
+{% block title %}Received Applications{% endblock %}
+
+{% block content %}
+
+<div class="container my-5">
+
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Received Applications</h2>
+            <p class="text-muted mb-0">{{ company.name }}</p>
+        </div>
+
+        <a href="{% url 'company_dashboard' %}" class="btn btn-outline-secondary">
+            Back to Dashboard
+        </a>
+    </div>
+
+    {% if page_obj.object_list %}
+
+        <div class="row g-4">
+
+            {% for application in page_obj %}
+
+                <div class="col-12">
+
+                    <div class="card border-0 shadow-sm">
+
+                        <div class="card-body p-4">
+
+                            <div class="d-flex justify-content-between flex-wrap gap-3">
+
+                                <div>
+                                    <h5 class="fw-bold mb-1">
+                                        {{ application.full_name }}
+                                    </h5>
+
+                                    <p class="text-muted mb-1">
+                                        Applied for: {{ application.job.title }}
+                                    </p>
+
+                                    <small class="text-muted">
+                                        Applied:
+                                        {{ application.applied_at|date:"d M Y, h:i A" }}
+                                    </small>
+                                </div>
+
+                                <div>
+                                    {% if application.status == 'shortlisted' %}
+                                        <span class="badge bg-success">Shortlisted</span>
+                                    {% elif application.status == 'rejected' %}
+                                        <span class="badge bg-danger">Rejected</span>
+                                    {% elif application.status == 'interview' %}
+                                        <span class="badge bg-primary">Interview</span>
+                                    {% elif application.status == 'offered' %}
+                                        <span class="badge bg-info">Offered</span>
+                                    {% elif application.status == 'reviewed' %}
+                                        <span class="badge bg-warning text-dark">Reviewed</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">New</span>
+                                    {% endif %}
+                                </div>
+
+                            </div>
+
+                            <hr>
+
+                            <div class="row g-3">
+
+                                <div class="col-md-6">
+                                    <strong>Email:</strong>
+                                    <a href="mailto:{{ application.email }}">
+                                        {{ application.email }}
+                                    </a>
+                                </div>
+
+                                <div class="col-md-6">
+                                    <strong>Phone:</strong>
+                                    <a href="tel:{{ application.phone }}">
+                                        {{ application.phone }}
+                                    </a>
+                                </div>
+
+                                <div class="col-md-6">
+                                    <strong>LinkedIn:</strong>
+
+                                    {% if application.linkedin_url %}
+                                        <a href="{{ application.linkedin_url }}" target="_blank" rel="noopener noreferrer">
+                                            View LinkedIn Profile
+                                        </a>
+                                    {% else %}
+                                        <span class="text-muted">Not provided</span>
+                                    {% endif %}
+                                </div>
+
+                                <div class="col-md-6">
+                                    <strong>Portfolio:</strong>
+
+                                    {% if application.portfolio_url %}
+                                        <a href="{{ application.portfolio_url }}" target="_blank" rel="noopener noreferrer">
+                                            View Portfolio
+                                        </a>
+                                    {% else %}
+                                        <span class="text-muted">Not provided</span>
+                                    {% endif %}
+                                </div>
+
+                            </div>
+
+                            <div class="mt-3">
+                                <strong>Cover Letter:</strong>
+
+                                {% if application.cover_letter %}
+                                    <div class="bg-light rounded p-3 mt-2"
+                                         style="white-space: pre-wrap;">{{ application.cover_letter }}</div>
+                                {% else %}
+                                    <p class="text-muted mt-2">No cover letter provided.</p>
+                                {% endif %}
+                            </div>
+
+                            <hr>
+
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+
+                                {% if application.resume %}
+                                    <a href="{% url 'company_download_resume' application.pk %}"
+                                       class="btn btn-primary btn-sm">
+                                        Download Resume
+                                    </a>
+                                {% else %}
+                                    <span class="text-muted small">Resume unavailable</span>
+                                {% endif %}
+
+                                <form method="post"
+                                      action="{% url 'company_update_application_status' application.pk %}"
+                                      class="d-flex flex-wrap gap-2">
+
+                                    {% csrf_token %}
+
+                                    <select name="status" class="form-select form-select-sm"
+                                            style="width:auto;">
+
+                                        {% for value, label in application.Status.choices %}
+                                            <option value="{{ value }}"
+                                                {% if application.status == value %}selected{% endif %}>
+                                                {{ label }}
+                                            </option>
+                                        {% endfor %}
+
+                                    </select>
+
+                                    <button type="submit" class="btn btn-success btn-sm">
+                                        Update Status
+                                    </button>
+
+                                </form>
+
+                                <form method="post"
+                                      action="{% url 'company_delete_application' application.pk %}"
+                                      onsubmit="return confirm('Are you sure you want to permanently delete this application and its resume?');">
+
+                                    {% csrf_token %}
+
+                                    <button type="submit" class="btn btn-outline-danger btn-sm">
+                                        Delete Application
+                                    </button>
+
+                                </form>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+            {% endfor %}
+
+        </div>
+
+        {% if page_obj.has_other_pages %}
+
+            <nav class="mt-4">
+                <ul class="pagination justify-content-center">
+
+                    {% if page_obj.has_previous %}
+                        <li class="page-item">
+                            <a class="page-link"
+                               href="?page={{ page_obj.previous_page_number }}">
+                                Previous
+                            </a>
+                        </li>
+                    {% endif %}
+
+                    <li class="page-item active">
+                        <span class="page-link">
+                            Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+                        </span>
+                    </li>
+
+                    {% if page_obj.has_next %}
+                        <li class="page-item">
+                            <a class="page-link"
+                               href="?page={{ page_obj.next_page_number }}">
+                                Next
+                            </a>
+                        </li>
+                    {% endif %}
+
+                </ul>
+            </nav>
+
+        {% endif %}
+
+    {% else %}
+
+        <div class="card border-0 shadow-sm text-center p-5">
+            <h4 class="fw-bold">No Applications Yet</h4>
+            <p class="text-muted mb-0">
+                Applications submitted for your jobs will appear here.
+            </p>
+        </div>
+
+    {% endif %}
+
+</div>
+
+{% endblock %}

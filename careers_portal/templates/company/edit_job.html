@@ -1,0 +1,61 @@
+
+{% extends 'company/base.html' %}
+
+{% block title %}Edit Job{% endblock %}
+
+{% block content %}
+
+<div class="card border-0 shadow-sm my-5 mx-auto"
+     style="max-width:850px; border-radius:16px;">
+
+    <div class="card-body p-4 p-md-5">
+
+        <h2 class="fw-bold">Edit Job</h2>
+        <p class="text-muted">{{ job.title }}</p>
+
+        <form method="post">
+            {% csrf_token %}
+
+            {{ form.non_field_errors }}
+
+            <div class="row">
+                {% for field in form %}
+                    <div class="col-md-6 mb-3">
+
+                        {% if field.field.widget.input_type == 'checkbox' %}
+                            <div class="form-check mt-3">
+                                {{ field }}
+                                <label class="form-check-label">
+                                    {{ field.label }}
+                                </label>
+                            </div>
+                        {% else %}
+                            <label class="form-label fw-semibold">
+                                {{ field.label }}
+                            </label>
+                            {{ field }}
+                        {% endif %}
+
+                        {% for error in field.errors %}
+                            <div class="text-danger small">{{ error }}</div>
+                        {% endfor %}
+
+                    </div>
+                {% endfor %}
+            </div>
+
+            <button type="submit" class="btn btn-primary">
+                Save Changes
+            </button>
+
+            <a href="{% url 'company_my_jobs' %}"
+               class="btn btn-outline-secondary">
+                Cancel
+            </a>
+
+        </form>
+
+    </div>
+</div>
+
+{% endblock %}

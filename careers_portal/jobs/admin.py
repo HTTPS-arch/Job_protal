@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.text import slugify
 
-from .models import Application, Department, Job
+from .models import Application, Company, Department, EmailOTP, Job
 
 admin.site.site_header = 'Avalanche High-Tech Enterprises HR Panel'
 admin.site.site_title = 'Avalanche HR'
@@ -245,3 +245,43 @@ class ApplicationAdmin(admin.ModelAdmin):
                 timezone.localtime(a.applied_at).strftime('%Y-%m-%d %H:%M'),
             ])
         return response
+
+@admin.register(Company)
+class CompanyAdmin(admin.ModelAdmin):
+    list_display = ('name', 'email', 'approval_status', 'created_at')
+    list_filter = ('approval_status',)
+    search_fields = ('name', 'email')
+    readonly_fields = ('user', 'email', 'created_at')
+
+    actions = ['approve_companies', 'reject_companies']
+
+    @admin.action(description='Approve selected companies')
+    def approve_companies(self, request, queryset):
+        count = queryset.update(
+            approval_status=Company.ApprovalStatus.APPROVED
+        )
+        self.message_user(
+            request,
+            f'{count} company(s) approved successfully.',
+            messages.SUCCESS
+        )
+
+    @admin.action(description='Reject selected companies')
+    def reject_companies(self, request, queryset):
+        count = queryset.update(
+            approval_status=Company.ApprovalStatus.REJECTED
+        )
+        self.message_user(
+            request,
+            f'{count} company(s) rejected.',
+            messages.WARNING
+        )
+
+
+@admin.register(EmailOTP)
+class EmailOTPAdmin(admin.ModelAdmin):
+    list_display = ('email', 'created_at', 'expires_at', 'attempts', 'consumed_at', 'locked_at')
+    search_fields = ('email',)
+    readonly_fields = ('email', 'code_hash', 'ip_address', 'created_at', 'expires_at', 'attempts', 'consumed_at', 'locked_at')
+    def has_add_permission(self, request):
+        return False

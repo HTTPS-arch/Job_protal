@@ -1,0 +1,388 @@
+
+{% extends 'company/base.html' %}
+
+{% block title %}{{ company.name }} Dashboard{% endblock %}
+
+{% block content %}
+
+<style>
+.dashboard-wrapper {
+    display: flex;
+    gap: 24px;
+    margin: 30px 0;
+    align-items: flex-start;
+}
+
+.dashboard-sidebar {
+    width: 245px;
+    min-width: 245px;
+    background: #172554;
+    color: white;
+    border-radius: 16px;
+    padding: 25px 16px;
+    min-height: 620px;
+}
+
+.sidebar-brand {
+    font-size: 21px;
+    font-weight: 800;
+    padding: 0 12px 25px;
+    border-bottom: 1px solid #ffffff25;
+    margin-bottom: 22px;
+    overflow-wrap: anywhere;
+}
+
+.sidebar-link {
+    display: block;
+    color: #dbeafe;
+    text-decoration: none;
+    padding: 13px 14px;
+    border-radius: 9px;
+    margin-bottom: 8px;
+    transition: .2s;
+}
+
+.sidebar-link:hover,
+.sidebar-link.active {
+    background: #2563eb;
+    color: white;
+}
+
+.dashboard-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.dashboard-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    flex-wrap: wrap;
+    margin-bottom: 25px;
+}
+
+.dashboard-card {
+    border: 0;
+    border-radius: 14px;
+    padding: 22px;
+    background: white;
+    box-shadow: 0 4px 18px #1725540b;
+    height: 100%;
+}
+
+.stat-label {
+    color: #64748b;
+    font-size: 14px;
+}
+
+.stat-number {
+    font-size: 30px;
+    font-weight: 800;
+    color: #172554;
+    margin-top: 8px;
+}
+
+.stat-icon {
+    width: 45px;
+    height: 45px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: #eff6ff;
+    color: #2563eb;
+    font-size: 21px;
+}
+
+.profile-box {
+    background: white;
+    border-radius: 14px;
+    padding: 22px;
+    box-shadow: 0 4px 18px #1725540b;
+}
+
+.company-avatar {
+    width: 55px;
+    height: 55px;
+    border-radius: 14px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    display: grid;
+    place-items: center;
+    font-size: 23px;
+    font-weight: 800;
+}
+
+.dashboard-table th {
+    color: #64748b;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.dashboard-table td {
+    vertical-align: middle;
+    padding-top: 17px;
+    padding-bottom: 17px;
+}
+
+@media(max-width: 850px) {
+    .dashboard-wrapper {
+        display: block;
+    }
+
+    .dashboard-sidebar {
+        width: 100%;
+        min-height: auto;
+        margin-bottom: 20px;
+    }
+
+    .sidebar-brand {
+        padding-bottom: 15px;
+    }
+}
+</style>
+
+{% if company.approval_status == 'approved' %}
+
+<div class="dashboard-wrapper">
+
+    <aside class="dashboard-sidebar">
+
+        <div class="sidebar-brand">
+            {{ company.name }}
+        </div>
+
+        <a href="{% url 'company_dashboard' %}"
+           class="sidebar-link active">
+            🏠 Dashboard
+        </a>
+
+        <a href="{% url 'company_my_jobs' %}"
+           class="sidebar-link">
+            💼 My Jobs
+        </a>
+
+        <a href="{% url 'company_post_job' %}"
+           class="sidebar-link">
+            ➕ Post New Job
+        </a>
+
+        <a href="#company-profile"
+           class="sidebar-link">
+            🏢 Company Profile
+        </a>
+        <a href="{% url 'company_applications' %}"
+        class="sidebar-link">
+           👤 Applications
+        </a>
+
+        <form method="post"
+              action="{% url 'company_logout' %}"
+              class="mt-4">
+            {% csrf_token %}
+            <button type="submit"
+                    class="btn btn-outline-light w-100">
+                ↪ Logout
+            </button>
+        </form>
+
+    </aside>
+
+    <main class="dashboard-main">
+
+        <div class="dashboard-header">
+            <div>
+                <h2 class="fw-bold mb-1">Dashboard</h2>
+                <p class="text-muted mb-0">
+                    Welcome back, {{ company.name }}!
+                </p>
+            </div>
+
+            <a href="{% url 'company_post_job' %}"
+               class="btn btn-primary px-4">
+                + Post New Job
+            </a>
+        </div>
+
+        <div class="alert alert-success rounded-3">
+            ✓ Your company is approved. You can publish and manage jobs.
+        </div>
+
+        <div class="row g-3 mb-4">
+
+            <div class="col-md-4">
+                <div class="dashboard-card">
+                    <div class="stat-icon">💼</div>
+                    <div class="stat-label mt-3">Total Jobs</div>
+                    <div class="stat-number">{{ total_jobs }}</div>
+                </div>
+            </div>
+
+            <div class="col-md-4">
+                <div class="dashboard-card">
+                    <div class="stat-icon">🟢</div>
+                    <div class="stat-label mt-3">Active Jobs</div>
+                    <div class="stat-number">{{ active_jobs }}</div>
+                </div>
+            </div>
+
+            <div class="col-md-4">
+                <div class="dashboard-card">
+                    <div class="stat-icon">👥</div>
+                    <div class="stat-label mt-3">Total Applications</div>
+                    <div class="stat-number">{{ total_applications }}</div>
+                </div>
+            </div>
+
+        </div>
+
+        <div class="dashboard-card mb-4">
+
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="fw-bold mb-0">Recent Job Postings</h5>
+
+                <a href="{% url 'company_my_jobs' %}"
+                   class="text-decoration-none">
+                    View All →
+                </a>
+            </div>
+
+            {% if recent_jobs %}
+
+            <div class="table-responsive">
+                <table class="table dashboard-table">
+                    <thead>
+                        <tr>
+                            <th>Job Title</th>
+                            <th>Location</th>
+                            <th>Job Code</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for job in recent_jobs %}
+                        <tr>
+                            <td>
+                                <strong>{{ job.title }}</strong>
+                            </td>
+
+                            <td>{{ job.location }}</td>
+
+                            <td>{{ job.job_code }}</td>
+
+                            <td>
+                                <div class="d-flex gap-2">
+
+                                    <a href="{{ job.get_absolute_url }}"
+                                       target="_blank"
+                                       class="btn btn-sm btn-outline-primary">
+                                        View
+                                    </a>
+
+                                    <a href="{% url 'company_edit_job' job.pk %}"
+                                       class="btn btn-sm btn-warning">
+                                        ✏️ Edit
+                                    </a>
+
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% else %}
+
+            <div class="text-center py-5">
+                <div style="font-size:40px;">💼</div>
+                <h6 class="fw-bold mt-3">No jobs posted yet</h6>
+                <p class="text-muted">
+                    Start hiring by publishing your first job.
+                </p>
+                <a href="{% url 'company_post_job' %}"
+                   class="btn btn-primary">
+                    Post Your First Job
+                </a>
+            </div>
+
+            {% endif %}
+
+        </div>
+
+        <div class="profile-box mb-4" id="company-profile">
+
+            <h5 class="fw-bold mb-4">Company Profile</h5>
+
+            <div class="d-flex align-items-center gap-3 mb-4">
+                <div class="company-avatar">
+                    {{ company.name|first|upper }}
+                </div>
+
+                <div>
+                    <h5 class="fw-bold mb-1">{{ company.name }}</h5>
+                    <span class="badge bg-success">Verified Company</span>
+                </div>
+            </div>
+
+            <hr>
+
+            <div class="row g-3">
+
+                <div class="col-md-6">
+                    <small class="text-muted">Company Name</small>
+                    <div class="fw-semibold">{{ company.name }}</div>
+                </div>
+
+                <div class="col-md-6">
+                    <small class="text-muted">Registered Email</small>
+                    <div class="fw-semibold">{{ company.email }}</div>
+                </div>
+
+                <div class="col-md-6">
+                    <small class="text-muted">Approval Status</small>
+                    <div class="fw-semibold text-success">Approved</div>
+                </div>
+
+                <div class="col-md-6">
+                    <small class="text-muted">Registration Date</small>
+                    <div class="fw-semibold">
+                        {{ company.created_at|date:"d M Y" }}
+                    </div>
+                </div>
+
+            </div>
+
+        </div>
+
+        <p class="text-center text-muted small">
+            © 2026 Employer Portal. All rights reserved.
+        </p>
+
+    </main>
+
+</div>
+
+{% elif company.approval_status == 'pending' %}
+
+<div class="auth-card text-center">
+    <h3>Registration Pending</h3>
+    <p class="text-muted">
+        Your company is waiting for Super Admin approval.
+    </p>
+</div>
+
+{% else %}
+
+<div class="auth-card text-center">
+    <h3>Registration Rejected</h3>
+    <p class="text-muted">
+        Please contact the portal administrator.
+    </p>
+</div>
+
+{% endif %}
+
+{% endblock %}

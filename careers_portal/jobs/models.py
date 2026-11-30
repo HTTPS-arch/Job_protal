@@ -1,13 +1,34 @@
+import filetype
 import uuid
+import zipfile
+import filetype
+import logging
+import shutil
+import subprocess
+import tempfile
+
 from pathlib import Path
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import FileExtensionValidator, RegexValidator
+from django.core.validators import RegexValidator
+from django.core.files.base import ContentFile
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
+from django.db import models
+from django.db.models import Q
+from pypdf import PdfReader
+
 
 MAX_RESUME_MB = 5
+MAX_RESUME_PAGES = 20
+
+ALLOWED_RESUME_EXTENSIONS = {'pdf', 'doc', 'docx'}
+
+BLOCKED_EXTENSIONS = {
+    'docm', 'xlsm', 'exe', 'js', 'bat', 'scr',
+}
 
 phone_validator = RegexValidator(
     regex=r'^\+?[0-9\-]{10,15}$',
@@ -22,10 +43,187 @@ def validate_resume_size(file):
         )
 
 
+def validate_resume_extension(file):
+    extension = file.name.rsplit('.', 1)[-1].lower()
+
+    if extension in BLOCKED_EXTENSIONS:
+        raise ValidationError(
+            f'{extension.upper()} files are not allowed.'
+        )
+
+    if extension not in ALLOWED_RESUME_EXTENSIONS:
+        raise ValidationError(
+            'Only PDF, DOC, and DOCX files are allowed.'
+        )
+
+
+def validate_resume_file_type(file):
+    extension = file.name.rsplit('.', 1)[-1].lower()
+
+    file.seek(0)
+    header = file.read(8192)
+    file.seek(0)
+
+    if extension == 'pdf':
+        if not header.startswith(b'%PDF-'):
+            raise ValidationError(
+                'Invalid PDF file. The file content does not match PDF format.'
+            )
+
+        detected = filetype.guess(header)
+
+        if detected and detected.mime != 'application/pdf':
+            raise ValidationError('Invalid PDF MIME type.')
+
+        return
+
+    if extension == 'doc':
+        ole_signature = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
+
+        if not header.startswith(ole_signature):
+            raise ValidationError(
+                'Invalid DOC file. The file content does not match Word format.'
+            )
+
+        return
+
+    if extension == 'docx':
+        try:
+            file.seek(0)
+
+            with zipfile.ZipFile(file) as archive:
+                names = archive.namelist()
+
+                if (
+                    'word/document.xml' not in names
+                    or '[Content_Types].xml' not in names
+                ):
+                    raise ValidationError(
+                        'Invalid DOCX file. Word document structure not found.'
+                    )
+
+        except zipfile.BadZipFile:
+            raise ValidationError(
+                'Invalid DOCX file. The file is not a valid ZIP document.'
+            )
+
+        finally:
+            file.seek(0)
+
+        return
+
+
+def validate_resume_pdf_pages(file):
+    extension = file.name.rsplit('.', 1)[-1].lower()
+
+    if extension != 'pdf':
+        return
+
+    try:
+        file.seek(0)
+        reader = PdfReader(file)
+
+        if reader.is_encrypted:
+            raise ValidationError(
+                'Password-protected PDFs are not allowed.'
+            )
+
+        page_count = len(reader.pages)
+
+        if page_count > MAX_RESUME_PAGES:
+            raise ValidationError(
+                f'Resume cannot exceed {MAX_RESUME_PAGES} pages.'
+            )
+
+    except ValidationError:
+        raise
+
+    except Exception:
+        raise ValidationError(
+            'Unable to read this PDF. Please upload a valid PDF file.'
+        )
+
+    finally:
+        file.seek(0)
+
+
 def resume_upload_path(instance, filename):
     ext = Path(filename).suffix.lower()
     now = timezone.now()
     return f'resumes/{now:%Y}/{now:%m}/{uuid.uuid4().hex}{ext}'
+
+
+logger = logging.getLogger(__name__)
+
+
+def compress_resume_pdf(uploaded_file):
+    if Path(uploaded_file.name).suffix.lower() != '.pdf':
+        return None
+
+    gs_executable = (
+        shutil.which('gswin64c')
+        or shutil.which('gs')
+        or r'C:\Program Files\gs\gs10.08.0\bin\gswin64c.exe'
+    )
+
+    if not gs_executable:
+        logger.warning('Ghostscript not found. Original PDF will be saved.')
+        return None
+
+    uploaded_file.seek(0)
+    original_data = uploaded_file.read()
+    uploaded_file.seek(0)
+
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            input_path = Path(temp_dir) / 'original.pdf'
+            output_path = Path(temp_dir) / 'compressed.pdf'
+
+            input_path.write_bytes(original_data)
+
+            result = subprocess.run(
+                [
+                    gs_executable,
+                    '-sDEVICE=pdfwrite',
+                    '-dCompatibilityLevel=1.4',
+                    '-dPDFSETTINGS=/ebook',
+                    '-dNOPAUSE',
+                    '-dQUIET',
+                    '-dBATCH',
+                    '-dSAFER',
+                    f'-sOutputFile={output_path}',
+                    str(input_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+
+            if result.returncode != 0 or not output_path.exists():
+                print('GHOSTSCRIPT ERROR:', result.stderr)
+                print('GHOSTSCRIPT RETURN CODE:', result.returncode)
+                return None
+
+            compressed_data = output_path.read_bytes()
+
+            print('Original PDF size:', len(original_data))
+            print('Compressed PDF size:', len(compressed_data))
+
+            if len(compressed_data) >= len(original_data):
+                return None
+
+            logger.info(
+                'Resume compressed: %s bytes -> %s bytes',
+                len(original_data),
+                len(compressed_data),
+            )
+
+            return compressed_data
+
+    except (OSError, subprocess.TimeoutExpired) as error:
+        logger.exception('Resume compression error: %s', error)
+        return None
 
 
 class Department(models.Model):
@@ -38,12 +236,16 @@ class Department(models.Model):
         return self.name
 
 
+
 class JobQuerySet(models.QuerySet):
     def open(self):
         return self.filter(
             is_active=True,
             is_expired=False,
             closing_date__gte=timezone.localdate(),
+        ).filter(
+            Q(company__isnull=True) |
+            Q(company__approval_status='approved')
         )
 
     def expire_due(self):
@@ -56,6 +258,7 @@ class JobQuerySet(models.QuerySet):
             is_active=False,
             is_expired=True,
         )
+
 
 
 class Job(models.Model):
@@ -73,7 +276,6 @@ class Job(models.Model):
         MONTH = 'MONTH', 'Per Month'
         YEAR = 'YEAR', 'Per Year'
 
-    
     title = models.CharField(max_length=200)
     slug = models.SlugField(max_length=220, unique=True)
 
@@ -84,8 +286,14 @@ class Job(models.Model):
         blank=True,
         related_name='jobs',
     )
+    company = models.ForeignKey(
+    'Company',
+    on_delete=models.SET_NULL,
+    null=True,
+    blank=True,
+    related_name='jobs',
+)
 
-    
     location = models.CharField(max_length=150)
 
     job_type = models.CharField(
@@ -108,7 +316,6 @@ class Job(models.Model):
 
     closing_date = models.DateField()
 
-    
     job_code = models.CharField(
         max_length=20,
         unique=True,
@@ -120,26 +327,10 @@ class Job(models.Model):
         blank=True,
     )
 
-    
-    street_address = models.CharField(
-        max_length=255,
-        blank=True,
-    )
-
-    city = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    state = models.CharField(
-        max_length=100,
-        blank=True,
-    )
-
-    postal_code = models.CharField(
-        max_length=20,
-        blank=True,
-    )
+    street_address = models.CharField(max_length=255, blank=True)
+    city = models.CharField(max_length=100, blank=True)
+    state = models.CharField(max_length=100, blank=True)
+    postal_code = models.CharField(max_length=20, blank=True)
 
     country = models.CharField(
         max_length=2,
@@ -148,7 +339,6 @@ class Job(models.Model):
         help_text='ISO country code, e.g. IN',
     )
 
-    
     salary_min = models.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -175,7 +365,6 @@ class Job(models.Model):
         blank=True,
     )
 
-    
     is_remote = models.BooleanField(default=False)
 
     direct_apply = models.BooleanField(
@@ -183,7 +372,6 @@ class Job(models.Model):
         editable=False,
     )
 
-    
     is_active = models.BooleanField(default=True)
     is_expired = models.BooleanField(default=False)
 
@@ -203,7 +391,6 @@ class Job(models.Model):
 
         errors = {}
 
-       
         if not self.is_remote:
             if not self.city:
                 errors['city'] = 'City is required for on-site jobs.'
@@ -214,7 +401,6 @@ class Job(models.Model):
             if not self.country:
                 errors['country'] = 'Country is required for on-site jobs.'
 
-        
         if (
             self.closing_date
             and self.closing_date < timezone.localdate()
@@ -224,7 +410,6 @@ class Job(models.Model):
                 'Closing date cannot be in the past.'
             )
 
-        
         if (
             self.salary_min is not None
             and self.salary_max is not None
@@ -248,25 +433,20 @@ class Job(models.Model):
     def save(self, *args, **kwargs):
         today = timezone.localdate()
 
-        # Automatically set the publishing date.
         if self.is_active and not self.date_posted:
             self.date_posted = today
 
-        
         if self.closing_date and self.closing_date < today:
             self.is_expired = True
             self.is_active = False
 
-        
         if not self.is_active:
             self.is_expired = True
 
-        
         self.direct_apply = True
 
         super().save(*args, **kwargs)
 
-        
         if not self.job_code:
             self.job_code = f'JOB-{1000 + self.pk}'
 
@@ -309,10 +489,10 @@ class Application(models.Model):
     resume = models.FileField(
         upload_to=resume_upload_path,
         validators=[
-            FileExtensionValidator(
-                allowed_extensions=['pdf', 'doc', 'docx']
-            ),
+            validate_resume_extension,
             validate_resume_size,
+            validate_resume_file_type,
+            validate_resume_pdf_pages,
         ],
     )
 
@@ -336,6 +516,21 @@ class Application(models.Model):
 
     def save(self, *args, **kwargs):
         self.email = self.email.strip().lower()
+
+        if (
+            self.resume
+            and not self.resume._committed
+            and Path(self.resume.name).suffix.lower() == '.pdf'
+        ):
+            compressed_data = compress_resume_pdf(self.resume)
+
+            if compressed_data:
+                original_name = Path(self.resume.name).name
+                self.resume = ContentFile(
+                    compressed_data,
+                    name=original_name,
+                )
+
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -343,10 +538,42 @@ class Application(models.Model):
 
 
 class StoredFile(models.Model):
-    """Resume files DB mein (Render free pe disk persistent nahi hota)."""
-
     name = models.CharField(max_length=255, unique=True)
     content = models.BinaryField()
 
     def __str__(self):
         return self.name
+
+
+class Company(models.Model):
+    class ApprovalStatus(models.TextChoices):
+        PENDING = 'pending', 'Pending approval'
+        APPROVED = 'approved', 'Approved'
+        REJECTED = 'rejected', 'Rejected'
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='company_profile')
+    name = models.CharField(max_length=180)
+    email = models.EmailField(unique=True)
+    approval_status = models.CharField(max_length=12, choices=ApprovalStatus.choices, default=ApprovalStatus.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f'{self.name} ({self.email})'
+
+
+class EmailOTP(models.Model):
+    email = models.EmailField(db_index=True)
+    code_hash = models.CharField(max_length=256)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['email', 'created_at'])]
+
+    def __str__(self):
+        return f'OTP for {self.email} at {self.created_at:%Y-%m-%d %H:%M}'

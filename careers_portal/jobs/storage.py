@@ -1,31 +1,52 @@
 from django.core.files.base import ContentFile
 from django.core.files.storage import Storage
+from django.db import IntegrityError
 from django.utils.deconstruct import deconstructible
 
 
 @deconstructible
 class DatabaseStorage(Storage):
-    """Uploaded files (resumes) ko database mein rakhta hai.
-
-    Render free plan pe disk persistent nahi hota, isliye media/ folder
-    redeploy ya restart pe ud jata hai. Files DB mein rahengi toh bachi rahengi.
-    """
 
     def _model(self):
-        from .models import StoredFile  # lazy import, circular import se bachne ke liye
+        from .models import StoredFile
         return StoredFile
 
     def _open(self, name, mode='rb'):
+        if mode != 'rb':
+            raise ValueError('DatabaseStorage supports read-only binary mode.')
+
+        model = self._model()
+
         try:
-            obj = self._model().objects.get(name=name)
-        except self._model().DoesNotExist:
-            raise FileNotFoundError(name)
+            obj = model.objects.only('content').get(name=name)
+        except model.DoesNotExist:
+            raise FileNotFoundError(name) from None
+
         return ContentFile(bytes(obj.content), name=name)
 
     def _save(self, name, content):
-        content.seek(0)
-        self._model().objects.create(name=name, content=content.read())
-        return name
+        model = self._model()
+
+        for attempt in range(10):
+            available_name = self.get_available_name(name)
+
+            content.seek(0)
+            file_content = content.read()
+
+            try:
+                model.objects.create(
+                    name=available_name,
+                    content=file_content,
+                )
+                return available_name
+
+            except IntegrityError:
+                if not model.objects.filter(name=available_name).exists():
+                    raise
+
+        raise FileExistsError(
+            f'Could not create a unique filename for: {name}'
+        )
 
     def exists(self, name):
         return self._model().objects.filter(name=name).exists()
@@ -34,6 +55,14 @@ class DatabaseStorage(Storage):
         self._model().objects.filter(name=name).delete()
 
     def size(self, name):
-        return len(self._model().objects.get(name=name).content)
+        model = self._model()
 
-    # url() jaan-boojh ke implement nahi kiya: resume sirf admin download view se milegi.
+        try:
+            content = model.objects.values_list(
+                'content',
+                flat=True,
+            ).get(name=name)
+        except model.DoesNotExist:
+            raise FileNotFoundError(name) from None
+
+        return len(content)

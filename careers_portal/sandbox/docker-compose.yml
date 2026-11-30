@@ -1,0 +1,43 @@
+
+services:
+  sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: job-portal-sandbox:1.0
+    
+    container_name: job-portal-secure-sandbox
+
+    # Disable all network access
+    network_mode: none
+
+    # Run as non-root user
+    user: "10001:10001"
+
+    # Read-only root filesystem
+    read_only: true
+
+    # Drop all Linux capabilities
+    cap_drop:
+      - ALL
+
+    # Prevent privilege escalation
+    security_opt:
+      - no-new-privileges:true
+
+    # Resource limits
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+
+    # Temporary writable directory
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m,uid=10001,gid=10001
+      - /home/sandboxuser/.cache:rw,noexec,nosuid,size=8m,uid=10001,gid=10001
+    
+    volumes:
+      - ./runner.py:/workspace/runner.py:ro
+
+    # Stop container after 30 seconds
+    init: true
+    restart: "no"

@@ -1,0 +1,29 @@
+
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container py-5 text-center">
+    <h2>Company Approval Pending</h2>
+
+    <p>Hello {{ company.name }},</p>
+
+    <p>
+        Your company registration and email verification are complete.
+        Your account is waiting for Super Admin approval.
+    </p>
+
+    <p>
+        Once your company is approved, you will be able to access
+        your dashboard and post jobs.
+    </p>
+
+    <a href="{% url 'company_logout' %}"
+       onclick="event.preventDefault(); document.getElementById('logout-form').submit();">
+        Logout
+    </a>
+
+    <form id="logout-form" method="post" action="{% url 'company_logout' %}" hidden>
+        {% csrf_token %}
+    </form>
+</div>
+{% endblock %}

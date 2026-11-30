@@ -1,10 +1,42 @@
 from django.urls import path
 from . import views
 
+
 urlpatterns = [
     path('', views.home, name='home'),
     path('jobs/', views.job_list, name='job_list'),
     path('jobs/<slug:slug>/', views.job_detail, name='job_detail'),
     path('jobs/<slug:slug>/apply/', views.apply_job, name='apply_job'),
     path('jobs/<slug:slug>/thank-you/', views.thank_you, name='thank_you'),
+
+    path('company/register/', views.company_register, name='company_register'),
+    path('company/login/', views.company_send_otp, name='company_send_otp'),
+    path('company/verify-otp/', views.company_verify_otp, name='company_verify_otp'),
+    path('company/logout/', views.company_logout, name='company_logout'),
+
+    path('company/dashboard/', views.company_dashboard, name='company_dashboard'),
+
+    path('company/jobs/create/', views.company_post_job, name='company_post_job'),
+    path('company/jobs/', views.company_my_jobs, name='company_my_jobs'),
+    path('company/jobs/<int:pk>/edit/', views.company_edit_job, name='company_edit_job'),
+
+    path('company/applications/', views.company_applications, name='company_applications'),
+
+    path(
+        'company/applications/<int:pk>/status/',
+        views.company_update_application_status,
+        name='company_update_application_status',
+    ),
+
+    path(
+        'company/applications/<int:pk>/resume/',
+        views.company_download_resume,
+        name='company_download_resume',
+    ),
+
+    path(
+        'company/applications/<int:pk>/delete/',
+        views.company_delete_application,
+        name='company_delete_application',
+    ),
 ]
