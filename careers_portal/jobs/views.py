@@ -460,9 +460,11 @@ def company_send_otp(request):
                     _send_company_otp(request, email)
 
                 except Exception:
+                    import logging
+                    logging.exception("Company OTP email sending failed")
                     messages.error(
                         request,
-                        'We could not send a code right now. Please try again later.',
+                        'We could not send a code right now. Please try again later.'
                     )
 
                 else:
