@@ -1,5 +1,4 @@
 from django import forms
-from .models import Application
 from .models import Application, Job
 
 
@@ -52,7 +51,7 @@ class ApplicationForm(forms.ModelForm):
 
 class CompanyRegistrationForm(forms.Form):
     company_name = forms.CharField(
-        max_length=255,
+        max_length=180,
         label='Company Name',
         widget=forms.TextInput(attrs={
             'class': 'form-control',

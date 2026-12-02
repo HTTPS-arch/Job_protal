@@ -1,15 +1,20 @@
+
 import json
 import secrets
 import urllib.parse
 import urllib.request
+import logging
+
 from datetime import timedelta
 from pathlib import Path
+from functools import wraps
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout
-from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import check_password, make_password
+from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.admin.views.decorators import staff_member_required
 from django.core.mail import send_mail
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
@@ -18,6 +23,8 @@ from django.http import FileResponse, Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.text import slugify
+from django.utils.html import strip_tags
+from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
 from .forms import (
@@ -27,33 +34,79 @@ from .forms import (
     VerifyOTPForm,
     JobPostForm,
 )
+
 from .models import Application, Company, EmailOTP, Job
-from django.utils.html import strip_tags
-from django.utils.safestring import mark_safe
+
 
 User = get_user_model()
-
-def company_required(view_func):
-    @login_required
-    def wrapper(request, *args, **kwargs):
-        if not Company.objects.filter(user=request.user).exists():
-            return HttpResponseForbidden(
-                'You do not have permission to access the company portal.'
-            )
-
-        return view_func(request, *args, **kwargs)
-
-    return wrapper
 
 OTP_TTL_MINUTES = 8
 OTP_MAX_ATTEMPTS = 5
 OTP_RATE_LIMIT = 3
 OTP_RATE_WINDOW_MINUTES = 10
 
+COMPANY_USER_SESSION_KEY = 'company_user_id'
+COMPANY_EXPIRY_SESSION_KEY = 'company_auth_expires_at'
+
 GENERIC_OTP_MESSAGE = (
     'If this email is eligible, a verification code will be sent shortly.'
 )
 
+
+# --------------------------------------------------
+# COMPANY SESSION HELPERS
+# --------------------------------------------------
+
+def _company_session_active(request):
+    user_id = request.session.get(COMPANY_USER_SESSION_KEY)
+    expires_at = request.session.get(COMPANY_EXPIRY_SESSION_KEY)
+
+    if not user_id or not expires_at:
+        return False
+
+    try:
+        if int(timezone.now().timestamp()) >= int(expires_at):
+            request.session.pop(COMPANY_USER_SESSION_KEY, None)
+            request.session.pop(COMPANY_EXPIRY_SESSION_KEY, None)
+            return False
+    except (TypeError, ValueError):
+        request.session.pop(COMPANY_USER_SESSION_KEY, None)
+        request.session.pop(COMPANY_EXPIRY_SESSION_KEY, None)
+        return False
+
+    return True
+
+
+def company_required(view_func):
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+
+        if not _company_session_active(request):
+            return redirect('company_send_otp')
+
+        company = Company.objects.select_related('user').filter(
+            user_id=request.session.get(COMPANY_USER_SESSION_KEY),
+            user__is_active=True,
+        ).first()
+
+        if not company:
+            request.session.pop(COMPANY_USER_SESSION_KEY, None)
+            request.session.pop(COMPANY_EXPIRY_SESSION_KEY, None)
+            return redirect('company_send_otp')
+
+        # Set company identity only for this request.
+        # Django Admin authentication remains unchanged.
+        request.user = company.user
+        request.company = company
+
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
+# --------------------------------------------------
+# GENERAL HELPERS
+# --------------------------------------------------
 
 def _client_ip(request):
     return request.META.get('REMOTE_ADDR') or None
@@ -91,6 +144,10 @@ def _captcha_valid(request):
     except Exception:
         return False
 
+
+# --------------------------------------------------
+# COMPANY OTP SENDING
+# --------------------------------------------------
 
 def _send_company_otp(request, email):
     now = timezone.now()
@@ -163,6 +220,10 @@ def _send_company_otp(request, email):
     return True
 
 
+# --------------------------------------------------
+# PUBLIC PAGES
+# --------------------------------------------------
+
 def home(request):
     jobs = Job.objects.open().select_related('department')[:6]
 
@@ -174,7 +235,6 @@ def home(request):
 
 
 def contact(request):
-    """Display the portal contact information page."""
     return render(request, 'contact.html')
 
 
@@ -218,7 +278,6 @@ def job_list(request):
             'job_types': Job.JobType.choices,
         },
     )
-
 
 
 def job_detail(request, slug):
@@ -403,8 +462,12 @@ def thank_you(request, slug):
     )
 
 
+# --------------------------------------------------
+# COMPANY REGISTRATION
+# --------------------------------------------------
+
 def company_register(request):
-    if request.user.is_authenticated:
+    if _company_session_active(request):
         return redirect('company_dashboard')
 
     form = CompanyRegistrationForm(request.POST or None)
@@ -413,11 +476,16 @@ def company_register(request):
         name = form.cleaned_data['company_name'].strip()
         email = form.cleaned_data['email']
 
-        if User.objects.filter(email__iexact=email).exists():
-            messages.info(request, GENERIC_OTP_MESSAGE)
-            request.session['otp_email'] = email
-
-            return redirect('company_send_otp')
+        if User.objects.filter(email__iexact=email).exists() or Company.objects.filter(email__iexact=email).exists():
+            messages.error(
+                request,
+                'This email address is already registered. Please use the company login page or another email address.',
+            )
+            return render(
+                request,
+                'company/register.html',
+                {'form': form},
+            )
 
         user = User.objects.create_user(
             username=email,
@@ -450,8 +518,12 @@ def company_register(request):
     )
 
 
+# --------------------------------------------------
+# COMPANY OTP LOGIN
+# --------------------------------------------------
+
 def company_send_otp(request):
-    if request.user.is_authenticated:
+    if _company_session_active(request):
         return redirect('company_dashboard')
 
     email = request.session.get('otp_email', '')
@@ -477,8 +549,9 @@ def company_send_otp(request):
                     _send_company_otp(request, email)
 
                 except Exception:
-                    import logging
-                    logging.exception("Company OTP email sending failed")
+                    logging.exception(
+                        "Company OTP email sending failed"
+                    )
                     messages.error(
                         request,
                         'We could not send a code right now. Please try again later.'
@@ -486,7 +559,9 @@ def company_send_otp(request):
 
                 else:
                     request.session['otp_email'] = email
-                    request.session['otp_requested_at'] = timezone.now().isoformat()
+                    request.session['otp_requested_at'] = (
+                        timezone.now().isoformat()
+                    )
 
                     messages.info(request, GENERIC_OTP_MESSAGE)
 
@@ -504,7 +579,6 @@ def company_send_otp(request):
             ),
         },
     )
-
 
 
 def company_verify_otp(request):
@@ -580,22 +654,21 @@ def company_verify_otp(request):
                 )
 
         if user_to_login:
-            login(
-                request,
-                user_to_login,
-                backend='django.contrib.auth.backends.ModelBackend',
+            request.session.cycle_key()
+            request.session[COMPANY_USER_SESSION_KEY] = user_to_login.pk
+
+            company_session_age = getattr(
+                settings,
+                'COMPANY_SESSION_AGE',
+                60 * 60 * 8,
+            )
+
+            request.session[COMPANY_EXPIRY_SESSION_KEY] = (
+                int(now.timestamp()) + int(company_session_age)
             )
 
             request.session.pop('otp_email', None)
             request.session.pop('otp_requested_at', None)
-
-            request.session.set_expiry(
-                getattr(
-                    settings,
-                    'COMPANY_SESSION_AGE',
-                    60 * 60 * 8,
-                )
-            )
 
             return redirect('company_dashboard')
 
@@ -610,6 +683,9 @@ def company_verify_otp(request):
     )
 
 
+# --------------------------------------------------
+# COMPANY DASHBOARD
+# --------------------------------------------------
 
 @company_required
 def company_dashboard(request):
@@ -663,12 +739,25 @@ def company_dashboard(request):
     )
 
 
+# --------------------------------------------------
+# COMPANY LOGOUT
+# --------------------------------------------------
+
 @require_POST
 def company_logout(request):
-    logout(request)
+    # Remove only Company identity.
+    # Never call Django logout() here.
+    request.session.pop(COMPANY_USER_SESSION_KEY, None)
+    request.session.pop(COMPANY_EXPIRY_SESSION_KEY, None)
+    request.session.pop('otp_email', None)
+    request.session.pop('otp_requested_at', None)
 
     return redirect('company_send_otp')
 
+
+# --------------------------------------------------
+# COMPANY JOB MANAGEMENT
+# --------------------------------------------------
 
 @company_required
 def company_post_job(request):
@@ -784,6 +873,10 @@ def company_my_jobs(request):
         },
     )
 
+
+# --------------------------------------------------
+# COMPANY APPLICATION MANAGEMENT
+# --------------------------------------------------
 
 @company_required
 def company_applications(request):
@@ -922,3 +1015,79 @@ def company_delete_application(request, pk):
     )
 
     return redirect('company_applications')
+
+
+# --------------------------------------------------
+# ADMIN LOGIN AND DASHBOARD
+# --------------------------------------------------
+
+def hr_admin_login(request):
+    if request.method == 'POST':
+        form = AuthenticationForm(request, data=request.POST)
+
+        if form.is_valid():
+            user = form.get_user()
+
+            if user.is_staff:
+                # Django Admin authentication.
+                # Existing Company session data is preserved by login().
+                login(request, user)
+                return redirect('hr_dashboard')
+
+            messages.error(
+                request,
+                'You are not authorized to access the HR dashboard.'
+            )
+    else:
+        form = AuthenticationForm(request)
+
+    return render(
+        request,
+        'admin_panel/login.html',
+        {'form': form}
+    )
+
+
+@staff_member_required(login_url='hr_admin_login')
+def hr_dashboard(request):
+    context = {
+        'total_jobs': Job.objects.count(),
+        'total_applications': Application.objects.count(),
+        'total_companies': Company.objects.count(),
+        'pending_companies': Company.objects.filter(
+            approval_status=Company.ApprovalStatus.PENDING
+        ).count(),
+    }
+
+    return render(
+        request,
+        'admin_panel/dashboard.html',
+        context
+    )
+
+
+# --------------------------------------------------
+# ADMIN LOGOUT
+# --------------------------------------------------
+
+@require_POST
+def hr_admin_logout(request):
+    if request.user.is_authenticated and request.user.is_staff:
+
+        # Preserve Company session before Django logout flushes it.
+        company_user_id = request.session.get(
+            COMPANY_USER_SESSION_KEY
+        )
+
+        company_expiry = request.session.get(
+            COMPANY_EXPIRY_SESSION_KEY
+        )
+
+        logout(request)
+
+        # Restore only the Company session data.
+        if company_user_id and company_expiry:
+            request.session[COMPANY_USER_SESSION_KEY] = company_user_id
+            request.session[COMPANY_EXPIRY_SESSION_KEY] = company_expiry
+
+    return redirect('hr_admin_login')

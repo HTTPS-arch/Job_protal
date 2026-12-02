@@ -1,0 +1,114 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HR Dashboard | Avalanche</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            color: #172554;
+        }
+        header {
+            background: #172554;
+            color: white;
+            padding: 22px 5%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        main { padding: 35px 5%; }
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin: 25px 0;
+        }
+        .card {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 3px 12px #0000000c;
+        }
+        .card h3 { color: #64748b; font-size: 15px; }
+        .number { font-size: 32px; font-weight: bold; }
+        .links {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+            margin-top: 30px;
+        }
+        a {
+            display: inline-block;
+            padding: 13px 20px;
+            border-radius: 7px;
+            background: #2563eb;
+            color: white;
+            text-decoration: none;
+        }
+        a:hover { background: #1d4ed8; }
+        .secondary { background: #475569; }
+    </style>
+</head>
+<body>
+
+<header>
+    <div>
+        <h2>Avalanche HR Dashboard</h2>
+        <p>Careers Management System</p>
+    </div>
+
+    <form method="POST" action="{% url 'hr_admin_logout' %}">
+    {% csrf_token %}  
+
+    <a href="/company-hr-panel/" class="secondary">
+        Django Admin
+    </a>
+    
+    <button type="submit">Logout</button>
+</form>
+</header>
+
+<main>
+    <h1>Welcome, {{ request.user.username }}</h1>
+    <p>Here's an overview of your recruitment portal.</p>
+
+    <div class="cards">
+        <div class="card">
+            <h3>Total Jobs</h3>
+            <div class="number">{{ total_jobs }}</div>
+        </div>
+
+        <div class="card">
+            <h3>Total Applications</h3>
+            <div class="number">{{ total_applications }}</div>
+        </div>
+
+        <div class="card">
+            <h3>Total Companies</h3>
+            <div class="number">{{ total_companies }}</div>
+        </div>
+
+        <div class="card">
+            <h3>Pending Approvals</h3>
+            <div class="number">{{ pending_companies }}</div>
+        </div>
+    </div>
+
+    <h2>Management</h2>
+    <div class="links">
+        <a href="/company-hr-panel/jobs/job/">Manage Jobs</a>
+        <a href="/company-hr-panel/jobs/application/">Manage Applications</a>
+        <a href="/company-hr-panel/jobs/company/">Manage Companies</a>
+        <a href="/company-hr-panel/">Open Django Admin</a>
+    </div>
+</main>
+
+</body>
+</html>

@@ -9,14 +9,16 @@ urlpatterns = [
     path('jobs/<slug:slug>/', views.job_detail, name='job_detail'),
     path('jobs/<slug:slug>/apply/', views.apply_job, name='apply_job'),
     path('jobs/<slug:slug>/thank-you/', views.thank_you, name='thank_you'),
-
+    
+    path('admin-login/', views.hr_admin_login, name='hr_admin_login'),
+    path('hr-dashboard/', views.hr_dashboard, name='hr_dashboard'),
     path('company/register/', views.company_register, name='company_register'),
     path('company/login/', views.company_send_otp, name='company_send_otp'),
     path('company/verify-otp/', views.company_verify_otp, name='company_verify_otp'),
     path('company/logout/', views.company_logout, name='company_logout'),
 
     path('company/dashboard/', views.company_dashboard, name='company_dashboard'),
-
+    path('admin-logout/', views.hr_admin_logout, name='hr_admin_logout'),
     path('company/jobs/create/', views.company_post_job, name='company_post_job'),
     path('company/jobs/', views.company_my_jobs, name='company_my_jobs'),
     path('company/jobs/<int:pk>/edit/', views.company_edit_job, name='company_edit_job'),
