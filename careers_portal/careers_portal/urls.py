@@ -6,11 +6,11 @@ from django.contrib.sitemaps.views import sitemap
 from django.http import HttpResponse
 from django.urls import include, path
 
-from jobs.sitemaps import JobSitemap
-
+from jobs.sitemaps import JobSitemap, StaticViewSitemap
 
 sitemaps = {
     'jobs': JobSitemap,
+    'static': StaticViewSitemap,
 }
 
 

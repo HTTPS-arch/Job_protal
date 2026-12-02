@@ -161,6 +161,11 @@ def home(request):
     )
 
 
+def contact(request):
+    """Display the portal contact information page."""
+    return render(request, 'contact.html')
+
+
 def job_list(request):
     q = request.GET.get('q', '').strip()
     location = request.GET.get('location', '').strip()

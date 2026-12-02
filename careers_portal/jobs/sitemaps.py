@@ -23,3 +23,13 @@ class JobSitemap(Sitemap):
 
     def lastmod(self, obj):
         return obj.created_at
+    
+class StaticViewSitemap(Sitemap):
+    priority = 0.5
+    changefreq = "monthly"
+
+    def items(self):
+        return ['home', 'job_list', 'contact']
+
+    def location(self, item):
+        return reverse(item)
