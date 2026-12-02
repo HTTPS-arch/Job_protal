@@ -611,7 +611,7 @@ def company_verify_otp(request):
 
 
 
-@login_required
+@company_required
 def company_dashboard(request):
     company = get_object_or_404(
         Company,
@@ -670,7 +670,7 @@ def company_logout(request):
     return redirect('company_send_otp')
 
 
-@login_required
+@company_required
 def company_post_job(request):
     company = get_object_or_404(
         Company,
@@ -714,7 +714,7 @@ def company_post_job(request):
     )
 
 
-@login_required
+@company_required
 def company_edit_job(request, pk):
     company = get_object_or_404(
         Company,
@@ -756,7 +756,7 @@ def company_edit_job(request, pk):
     )
 
 
-@login_required
+@company_required
 def company_my_jobs(request):
     company = get_object_or_404(
         Company,
@@ -785,7 +785,7 @@ def company_my_jobs(request):
     )
 
 
-@login_required
+@company_required
 def company_applications(request):
     company = get_object_or_404(
         Company,
@@ -818,7 +818,7 @@ def company_applications(request):
     )
 
 
-@login_required
+@company_required
 @require_POST
 def company_update_application_status(request, pk):
     company = get_object_or_404(
@@ -862,7 +862,7 @@ def company_update_application_status(request, pk):
     return redirect('company_applications')
 
 
-@login_required
+@company_required
 def company_download_resume(request, pk):
     company = get_object_or_404(
         Company,
@@ -892,7 +892,7 @@ def company_download_resume(request, pk):
     )
 
 
-@login_required
+@company_required
 @require_POST
 def company_delete_application(request, pk):
     company = get_object_or_404(
