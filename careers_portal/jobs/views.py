@@ -33,6 +33,18 @@ from django.utils.safestring import mark_safe
 
 User = get_user_model()
 
+def company_required(view_func):
+    @login_required
+    def wrapper(request, *args, **kwargs):
+        if not Company.objects.filter(user=request.user).exists():
+            return HttpResponseForbidden(
+                'You do not have permission to access the company portal.'
+            )
+
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
 OTP_TTL_MINUTES = 8
 OTP_MAX_ATTEMPTS = 5
 OTP_RATE_LIMIT = 3
