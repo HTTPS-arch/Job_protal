@@ -1,0 +1,12 @@
+{% extends 'company/base.html' %}
+{% block title %}Verify Phone{% endblock %}
+{% block content %}
+<section class="auth-card">
+    <h2 class="fw-bold mb-2">Verify phone number</h2>
+    <p class="muted">Enter the six-digit code sent to {{ company.phone }}.</p>
+    <form method="post">{% csrf_token %}
+        <div class="mb-3">{{ form.otp }}{% for error in form.otp.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>
+        <button class="btn btn-primary w-100" type="submit">Verify phone</button>
+    </form>
+</section>
+{% endblock %}

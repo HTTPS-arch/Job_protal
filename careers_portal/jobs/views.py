@@ -35,7 +35,7 @@ from .forms import (
     JobPostForm,
 )
 
-from .models import Application, Company, EmailOTP, Job
+from .models import Application, Company, EmailOTP, PhoneOTP, Job
 
 
 User = get_user_model()
@@ -89,7 +89,7 @@ def company_required(view_func):
             user__is_active=True,
         ).first()
 
-        if not company:
+        if not company or not company.email_verified:
             request.session.pop(COMPANY_USER_SESSION_KEY, None)
             request.session.pop(COMPANY_EXPIRY_SESSION_KEY, None)
             return redirect('company_send_otp')
@@ -290,7 +290,7 @@ def job_detail(request, slug):
 
     valid_employer = (
         job.company is None
-        or job.company.approval_status == Company.ApprovalStatus.APPROVED
+        or job.company.approval_status == Company.ApprovalStatus.VERIFIED
     )
 
     if valid_employer:
@@ -463,59 +463,184 @@ def thank_you(request, slug):
 
 
 # --------------------------------------------------
+# OPTIONAL PHONE OTP
+# --------------------------------------------------
+
+def _phone_verification_available():
+    return bool(getattr(settings, 'TWILIO_ACCOUNT_SID', '') and getattr(settings, 'TWILIO_AUTH_TOKEN', '') and getattr(settings, 'TWILIO_FROM_NUMBER', ''))
+
+
+def _send_phone_otp(company):
+    account_sid = getattr(settings, 'TWILIO_ACCOUNT_SID', '')
+    auth_token = getattr(settings, 'TWILIO_AUTH_TOKEN', '')
+    from_number = getattr(settings, 'TWILIO_FROM_NUMBER', '')
+    if not (account_sid and auth_token and from_number):
+        return False
+    now = timezone.now()
+    recent = PhoneOTP.objects.filter(phone=company.phone, created_at__gte=now - timedelta(minutes=10)).count()
+    if recent >= 3:
+        return False
+    code = f'{secrets.randbelow(1_000_000):06d}'
+    challenge = PhoneOTP.objects.create(
+        phone=company.phone,
+        code_hash=make_password(code),
+        expires_at=now + timedelta(minutes=OTP_TTL_MINUTES),
+    )
+    data = urllib.parse.urlencode({'To': company.phone, 'From': from_number, 'Body': f'Your Avalanche Careers phone verification code is {code}. It expires in {OTP_TTL_MINUTES} minutes.'}).encode()
+    credentials = (account_sid + ':' + auth_token).encode()
+    import base64
+    request_obj = urllib.request.Request(
+        f'https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json',
+        data=data,
+        headers={'Authorization': 'Basic ' + base64.b64encode(credentials).decode()},
+    )
+    try:
+        with urllib.request.urlopen(request_obj, timeout=8) as response:
+            if response.status not in (200, 201):
+                raise RuntimeError('SMS provider rejected the request')
+    except Exception:
+        challenge.locked_at = timezone.now()
+        challenge.save(update_fields=['locked_at'])
+        logging.getLogger(__name__).exception('Phone OTP delivery failed')
+        return False
+    return True
+
+
+@company_required
+def company_send_phone_otp(request):
+    company = request.company
+    if request.method != 'POST':
+        return redirect('company_dashboard')
+    if company.phone_verified:
+        messages.info(request, 'Your phone number is already verified.')
+    elif _send_phone_otp(company):
+        request.session['phone_otp_company_id'] = company.pk
+        messages.success(request, 'Phone verification code sent by SMS.')
+        return redirect('company_verify_phone_otp')
+    else:
+        messages.error(request, 'SMS verification is unavailable or rate limited. Configure Twilio or try later.')
+    return redirect('company_dashboard')
+
+
+@company_required
+def company_verify_phone_otp(request):
+    from .forms import VerifyOTPForm
+    company = request.company
+    if request.session.get('phone_otp_company_id') != company.pk:
+        return redirect('company_dashboard')
+    form = VerifyOTPForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        challenge = PhoneOTP.objects.filter(phone=company.phone, consumed_at__isnull=True, locked_at__isnull=True).first()
+        now = timezone.now()
+        if challenge and challenge.expires_at > now and challenge.attempts < OTP_MAX_ATTEMPTS and check_password(form.cleaned_data['otp'], challenge.code_hash):
+            challenge.consumed_at = now
+            challenge.save(update_fields=['consumed_at'])
+            company.phone_verified = True
+            company.save(update_fields=['phone_verified', 'updated_at'])
+            request.session.pop('phone_otp_company_id', None)
+            messages.success(request, 'Phone number verified successfully.')
+            return redirect('company_dashboard')
+        if challenge:
+            challenge.attempts += 1
+            if challenge.attempts >= OTP_MAX_ATTEMPTS:
+                challenge.locked_at = now
+            challenge.save(update_fields=['attempts', 'locked_at'])
+        messages.error(request, 'Invalid or expired phone verification code.')
+    return render(request, 'company/verify_phone_otp.html', {'form': form, 'company': company})
+
+
+# --------------------------------------------------
 # COMPANY REGISTRATION
 # --------------------------------------------------
+
+def _registration_rate_limited(request, email=''):
+    from django.core.cache import cache
+    ip = _client_ip(request) or 'unknown'
+    keys = [f'company-register-ip:{ip}']
+    if email:
+        keys.append(f'company-register-email:{email.lower()}')
+    limited = False
+    for key in keys:
+        try:
+            if cache.add(key, 1, 60 * 60):
+                continue
+            try:
+                count = cache.incr(key)
+            except ValueError:
+                cache.set(key, 1, 60 * 60)
+                count = 1
+            if count > 5:
+                limited = True
+        except Exception:
+            logging.getLogger(__name__).exception('Registration rate limiter failed')
+            if not settings.DEBUG:
+                limited = True
+    return limited
+
 
 def company_register(request):
     if _company_session_active(request):
         return redirect('company_dashboard')
 
-    form = CompanyRegistrationForm(request.POST or None)
+    form = CompanyRegistrationForm(request.POST or None, request.FILES or None)
+    if request.method == 'POST':
+        email = request.POST.get('email', '').strip().lower()
+        if _registration_rate_limited(request, email):
+            messages.error(request, 'Too many registration attempts. Please try again in one hour.')
+        elif not _captcha_valid(request):
+            messages.error(request, 'Please complete the CAPTCHA verification.')
+        elif form.is_valid():
+            data = form.cleaned_data
+            contact_email = data['contact_person_email']
+            if User.objects.filter(email__iexact=contact_email).exists():
+                form.add_error('contact_person_email', 'This email is already associated with an account.')
+            else:
+                try:
+                    with transaction.atomic():
+                        user = User.objects.create_user(
+                            username=f'company_{secrets.token_hex(12)}',
+                            email=contact_email,
+                        )
+                        user.set_unusable_password()
+                        user.save(update_fields=['password'])
+                        company = Company.objects.create(
+                            user=user,
+                            name=data['company_name'].strip(),
+                            email=data['email'],
+                            contact_person_name=data['contact_person_name'].strip(),
+                            contact_person_email=contact_email,
+                            phone=data['phone'].strip(),
+                            website=data['website'],
+                            domain=data['domain'],
+                            address=data['address'].strip(),
+                            gstin=data['gstin'],
+                            cin=data['cin'],
+                            pan=data['pan'],
+                            gst_certificate=data.get('gst_certificate'),
+                            incorporation_certificate=data['incorporation_certificate'],
+                            approval_status=Company.ApprovalStatus.PENDING,
+                            email_verified=False,
+                        )
+                except IntegrityError:
+                    messages.error(request, 'A company with this email, domain, GSTIN or CIN is already registered.')
+                else:
+                    request.session['otp_email'] = contact_email
+                    sent = _send_company_otp(request, contact_email)
+                    if sent:
+                        request.session['otp_requested_at'] = timezone.now().isoformat()
+                        if data.get('verify_phone_now'):
+                            request.session['registration_phone_company_id'] = company.pk
+                        messages.success(request, 'Registration submitted. Verify the contact person email using the OTP sent to you.')
+                        return redirect('company_verify_otp')
+                    request.session['otp_email'] = contact_email
+                    messages.error(request, 'Registration is saved, but the verification code could not be sent. Please retry from Company Login.')
+                    return redirect('company_send_otp')
 
-    if request.method == 'POST' and form.is_valid():
-        name = form.cleaned_data['company_name'].strip()
-        email = form.cleaned_data['email']
-
-        if User.objects.filter(email__iexact=email).exists() or Company.objects.filter(email__iexact=email).exists():
-            messages.error(
-                request,
-                'This email address is already registered. Please use the company login page or another email address.',
-            )
-            return render(
-                request,
-                'company/register.html',
-                {'form': form},
-            )
-
-        user = User.objects.create_user(
-            username=email,
-            email=email,
-        )
-
-        user.set_unusable_password()
-        user.save(update_fields=['password'])
-
-        Company.objects.create(
-            user=user,
-            name=name,
-            email=email,
-        )
-
-        request.session['otp_email'] = email
-
-        messages.success(
-            request,
-            'Company registration received. Verify your email to continue. '
-            'Your account requires Super Admin approval before job posting.',
-        )
-
-        return redirect('company_send_otp')
-
-    return render(
-        request,
-        'company/register.html',
-        {'form': form},
-    )
+    return render(request, 'company/register.html', {
+        'form': form,
+        'turnstile_site_key': getattr(settings, 'TURNSTILE_SITE_KEY', ''),
+        'phone_verification_available': _phone_verification_available(),
+    })
 
 
 # --------------------------------------------------
@@ -546,26 +671,18 @@ def company_send_otp(request):
                 email = form.cleaned_data['email']
 
                 try:
-                    _send_company_otp(request, email)
+                    sent = _send_company_otp(request, email)
 
                 except Exception:
-                    logging.exception(
-                        "Company OTP email sending failed"
-                    )
-                    messages.error(
-                        request,
-                        'We could not send a code right now. Please try again later.'
-                    )
+                    logging.exception("Company OTP email sending failed")
+                    sent = False
 
-                else:
+                if sent:
                     request.session['otp_email'] = email
-                    request.session['otp_requested_at'] = (
-                        timezone.now().isoformat()
-                    )
-
+                    request.session['otp_requested_at'] = timezone.now().isoformat()
                     messages.info(request, GENERIC_OTP_MESSAGE)
-
                     return redirect('company_verify_otp')
+                messages.error(request, 'We could not send a code. Check the email address or try again after the rate limit window.')
 
     return render(
         request,
@@ -630,8 +747,17 @@ def company_verify_otp(request):
                     is_active=True,
                 ).first()
 
-                if user and Company.objects.filter(user=user).exists():
-                    user_to_login = user
+                if user:
+                    company_record = Company.objects.filter(user=user, contact_person_email__iexact=email).first()
+                    if company_record:
+                        company_record.email_verified = True
+                        company_record.save(update_fields=['email_verified', 'updated_at'])
+                        user_to_login = user
+                    else:
+                        messages.error(
+                            request,
+                            'The code is invalid or expired. Request a new code.',
+                        )
                 else:
                     messages.error(
                         request,
@@ -669,6 +795,12 @@ def company_verify_otp(request):
 
             request.session.pop('otp_email', None)
             request.session.pop('otp_requested_at', None)
+            registration_phone_company_id = request.session.pop('registration_phone_company_id', None)
+            if registration_phone_company_id == user_to_login.company_profile.pk:
+                if _send_phone_otp(user_to_login.company_profile):
+                    request.session['phone_otp_company_id'] = user_to_login.company_profile.pk
+                    return redirect('company_verify_phone_otp')
+                messages.warning(request, 'Email verified. Optional SMS verification is not configured or could not be sent; you can try it later from your dashboard.')
 
             return redirect('company_dashboard')
 
@@ -698,17 +830,16 @@ def company_dashboard(request):
         return render(
             request,
             'company/pending_approval.html',
-            {'company': company},
+            {'company': company, 'phone_verification_available': _phone_verification_available()},
         )
 
     if company.approval_status == Company.ApprovalStatus.REJECTED:
-        return render(
-            request,
-            'company/rejected.html',
-            {'company': company},
-        )
+        return render(request, 'company/rejected.html', {'company': company})
 
-    if company.approval_status != Company.ApprovalStatus.APPROVED:
+    if company.approval_status == Company.ApprovalStatus.SUSPENDED:
+        return render(request, 'company/suspended.html', {'company': company})
+
+    if company.approval_status != Company.ApprovalStatus.VERIFIED:
         return HttpResponseForbidden(
             'Invalid company approval status.'
         )
@@ -727,9 +858,8 @@ def company_dashboard(request):
         'total_applications': Application.objects.filter(
             job__company=company,
         ).count(),
-        'recent_jobs': company_jobs.order_by(
-            '-created_at'
-        )[:5],
+        'recent_jobs': company_jobs.order_by('-created_at')[:5],
+        'phone_verification_available': _phone_verification_available(),
     }
 
     return render(
@@ -751,6 +881,8 @@ def company_logout(request):
     request.session.pop(COMPANY_EXPIRY_SESSION_KEY, None)
     request.session.pop('otp_email', None)
     request.session.pop('otp_requested_at', None)
+    request.session.pop('registration_phone_company_id', None)
+    request.session.pop('phone_otp_company_id', None)
 
     return redirect('company_send_otp')
 
@@ -766,7 +898,7 @@ def company_post_job(request):
         user=request.user,
     )
 
-    if company.approval_status != Company.ApprovalStatus.APPROVED:
+    if company.approval_status != Company.ApprovalStatus.VERIFIED:
         return redirect('company_dashboard')
 
     form = JobPostForm(request.POST or None)
@@ -810,7 +942,7 @@ def company_edit_job(request, pk):
         user=request.user,
     )
 
-    if company.approval_status != Company.ApprovalStatus.APPROVED:
+    if company.approval_status != Company.ApprovalStatus.VERIFIED:
         return redirect('company_dashboard')
 
     job = get_object_or_404(
@@ -852,7 +984,7 @@ def company_my_jobs(request):
         user=request.user,
     )
 
-    if company.approval_status != Company.ApprovalStatus.APPROVED:
+    if company.approval_status != Company.ApprovalStatus.VERIFIED:
         return redirect('company_dashboard')
 
     jobs = Job.objects.filter(
@@ -885,7 +1017,7 @@ def company_applications(request):
         user=request.user,
     )
 
-    if company.approval_status != Company.ApprovalStatus.APPROVED:
+    if company.approval_status != Company.ApprovalStatus.VERIFIED:
         return redirect('company_dashboard')
 
     applications = Application.objects.filter(
@@ -919,7 +1051,7 @@ def company_update_application_status(request, pk):
         user=request.user,
     )
 
-    if company.approval_status != Company.ApprovalStatus.APPROVED:
+    if company.approval_status != Company.ApprovalStatus.VERIFIED:
         return redirect('company_dashboard')
 
     application = get_object_or_404(
@@ -962,7 +1094,7 @@ def company_download_resume(request, pk):
         user=request.user,
     )
 
-    if company.approval_status != Company.ApprovalStatus.APPROVED:
+    if company.approval_status != Company.ApprovalStatus.VERIFIED:
         return redirect('company_dashboard')
 
     application = get_object_or_404(
@@ -993,7 +1125,7 @@ def company_delete_application(request, pk):
         user=request.user,
     )
 
-    if company.approval_status != Company.ApprovalStatus.APPROVED:
+    if company.approval_status != Company.ApprovalStatus.VERIFIED:
         return redirect('company_dashboard')
 
     application = get_object_or_404(
@@ -1073,21 +1205,20 @@ def hr_dashboard(request):
 @require_POST
 def hr_admin_logout(request):
     if request.user.is_authenticated and request.user.is_staff:
-
-        # Preserve Company session before Django logout flushes it.
-        company_user_id = request.session.get(
-            COMPANY_USER_SESSION_KEY
+        company_session_keys = (
+            COMPANY_USER_SESSION_KEY,
+            COMPANY_EXPIRY_SESSION_KEY,
+            'otp_email',
+            'otp_requested_at',
+            'registration_phone_company_id',
+            'phone_otp_company_id',
         )
-
-        company_expiry = request.session.get(
-            COMPANY_EXPIRY_SESSION_KEY
-        )
-
+        preserved = {
+            key: request.session.get(key)
+            for key in company_session_keys
+            if request.session.get(key) is not None
+        }
         logout(request)
-
-        # Restore only the Company session data.
-        if company_user_id and company_expiry:
-            request.session[COMPANY_USER_SESSION_KEY] = company_user_id
-            request.session[COMPANY_EXPIRY_SESSION_KEY] = company_expiry
-
+        for key, value in preserved.items():
+            request.session[key] = value
     return redirect('hr_admin_login')

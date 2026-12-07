@@ -46,7 +46,8 @@
             <a href="{% url 'company_post_job' %}" class="btn btn-primary px-4">+ Post New Job</a>
         </div>
 
-        <div class="alert alert-success rounded-3">✓ Your company is approved. You can publish and manage jobs.</div>
+        <div class="alert alert-success rounded-3">✓ Your company is verified. You can publish and manage jobs.</div>
+        {% if phone_verification_available and not company.phone_verified %}<form method="post" action="{% url 'company_send_phone_otp' %}" class="mb-3">{% csrf_token %}<button class="btn btn-outline-primary btn-sm" type="submit">Verify phone by SMS (optional)</button></form>{% endif %}
 
         <div class="row g-3 mb-4">
             <div class="col-md-4"><div class="dashboard-card"><div class="stat-icon">💼</div><div class="stat-label mt-3">Total Jobs</div><div class="stat-number">{{ total_jobs }}</div></div></div>

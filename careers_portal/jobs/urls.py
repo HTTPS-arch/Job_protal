@@ -15,6 +15,8 @@ urlpatterns = [
     path('company/register/', views.company_register, name='company_register'),
     path('company/login/', views.company_send_otp, name='company_send_otp'),
     path('company/verify-otp/', views.company_verify_otp, name='company_verify_otp'),
+    path('company/phone/send-otp/', views.company_send_phone_otp, name='company_send_phone_otp'),
+    path('company/phone/verify-otp/', views.company_verify_phone_otp, name='company_verify_phone_otp'),
     path('company/logout/', views.company_logout, name='company_logout'),
 
     path('company/dashboard/', views.company_dashboard, name='company_dashboard'),

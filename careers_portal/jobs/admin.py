@@ -1,4 +1,5 @@
 import csv
+from django.conf import settings
 from pathlib import Path
 
 from django.contrib import admin, messages
@@ -248,34 +249,116 @@ class ApplicationAdmin(admin.ModelAdmin):
 
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):
-    list_display = ('name', 'email', 'approval_status', 'created_at')
-    list_filter = ('approval_status',)
-    search_fields = ('name', 'email')
-    readonly_fields = ('user', 'email', 'created_at')
+    list_display = ('name', 'email', 'domain', 'contact_person_name', 'email_verified', 'approval_status', 'created_at')
+    list_filter = ('approval_status', 'email_verified', 'phone_verified', 'created_at')
+    search_fields = ('name', 'email', 'domain', 'contact_person_email', 'gstin', 'cin', 'pan')
+    readonly_fields = ('user', 'created_at', 'updated_at', 'reviewed_at', 'gst_certificate_link', 'incorporation_certificate_link')
+    actions = ['mark_verified', 'mark_rejected', 'suspend_companies', 'request_more_information']
+    fieldsets = (
+        ('Company identity', {'fields': ('name', 'email', 'website', 'domain', 'address', 'phone', 'phone_verified')}),
+        ('Contact person', {'fields': ('contact_person_name', 'contact_person_email', 'email_verified')}),
+        ('Business identifiers', {'fields': ('gstin', 'cin', 'pan')}),
+        ('Verification documents', {'fields': ('gst_certificate_link', 'incorporation_certificate_link')}),
+        ('Review', {'fields': ('approval_status', 'review_notes', 'requested_information', 'reviewed_at')}),
+        ('System', {'fields': ('user', 'created_at', 'updated_at')}),
+    )
 
-    actions = ['approve_companies', 'reject_companies']
+    def save_model(self, request, obj, form, change):
+        previous_status = None
+        previous_request = ''
+        if change:
+            old = Company.objects.filter(pk=obj.pk).first()
+            if old:
+                previous_status = old.approval_status
+                previous_request = old.requested_information
+        if previous_status != obj.approval_status:
+            obj.reviewed_at = timezone.now()
+        super().save_model(request, obj, form, change)
+        if change and (previous_status != obj.approval_status or previous_request != obj.requested_information):
+            self.notify_company(obj, previous_status)
 
-    @admin.action(description='Approve selected companies')
-    def approve_companies(self, request, queryset):
-        count = queryset.update(
-            approval_status=Company.ApprovalStatus.APPROVED
-        )
-        self.message_user(
-            request,
-            f'{count} company(s) approved successfully.',
-            messages.SUCCESS
-        )
+    def notify_company(self, obj, old_status=None):
+        recipient = obj.contact_person_email or obj.email
+        if not recipient:
+            return
+        if old_status == obj.approval_status and obj.requested_information:
+            subject = 'Additional information required for company verification'
+            message = f'Hello {obj.contact_person_name or obj.name},\n\nPlease provide the following information to continue verification:\n{obj.requested_information}'
+        else:
+            subject = f'Company registration status: {obj.get_approval_status_display()}'
+            message = f'Hello {obj.contact_person_name or obj.name},\n\nYour company registration status is now: {obj.get_approval_status_display()}.\n'
+            if obj.review_notes:
+                message += f'Admin note: {obj.review_notes}\n'
+        try:
+            from django.core.mail import send_mail
+            send_mail(subject, message, getattr(settings, 'DEFAULT_FROM_EMAIL', None), [recipient], fail_silently=False)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('Company review notification failed')
+
+    @admin.display(description='GST certificate')
+    def gst_certificate_link(self, obj):
+        if obj.gst_certificate:
+            return format_html('<a href="{}">Download GST certificate</a>', reverse('admin:jobs_company_document', args=[obj.pk, 'gst']))
+        return 'Not uploaded'
+
+    @admin.display(description='Incorporation certificate')
+    def incorporation_certificate_link(self, obj):
+        if obj.incorporation_certificate:
+            return format_html('<a href="{}">Download incorporation certificate</a>', reverse('admin:jobs_company_document', args=[obj.pk, 'incorporation']))
+        return 'Not uploaded'
+
+    def get_urls(self):
+        custom = [path('<int:pk>/document/<str:kind>/', self.admin_site.admin_view(self.download_document), name='jobs_company_document')]
+        return custom + super().get_urls()
+
+    def download_document(self, request, pk, kind):
+        from django.http import FileResponse, Http404
+        obj = self.get_object(request, str(pk))
+        field = {'gst': 'gst_certificate', 'incorporation': 'incorporation_certificate'}.get(kind)
+        if not obj or not field or not getattr(obj, field):
+            raise Http404('Document not found')
+        if not self.has_view_or_change_permission(request, obj):
+            raise PermissionDenied
+        file_field = getattr(obj, field)
+        return FileResponse(file_field.open('rb'), as_attachment=True, filename=Path(file_field.name).name)
+
+    @admin.action(description='Mark selected companies Verified')
+    def mark_verified(self, request, queryset):
+        for company in queryset:
+            old = company.approval_status
+            company.approval_status = Company.ApprovalStatus.VERIFIED
+            company.reviewed_at = timezone.now()
+            company.save(update_fields=['approval_status', 'reviewed_at', 'updated_at'])
+            self.notify_company(company, old)
+        self.message_user(request, 'Selected companies marked Verified.', messages.SUCCESS)
 
     @admin.action(description='Reject selected companies')
-    def reject_companies(self, request, queryset):
-        count = queryset.update(
-            approval_status=Company.ApprovalStatus.REJECTED
-        )
-        self.message_user(
-            request,
-            f'{count} company(s) rejected.',
-            messages.WARNING
-        )
+    def mark_rejected(self, request, queryset):
+        for company in queryset:
+            old = company.approval_status
+            company.approval_status = Company.ApprovalStatus.REJECTED
+            company.reviewed_at = timezone.now()
+            company.save(update_fields=['approval_status', 'reviewed_at', 'updated_at'])
+            self.notify_company(company, old)
+        self.message_user(request, 'Selected companies rejected.', messages.WARNING)
+
+    @admin.action(description='Suspend selected companies')
+    def suspend_companies(self, request, queryset):
+        for company in queryset:
+            old = company.approval_status
+            company.approval_status = Company.ApprovalStatus.SUSPENDED
+            company.reviewed_at = timezone.now()
+            company.save(update_fields=['approval_status', 'reviewed_at', 'updated_at'])
+            self.notify_company(company, old)
+        self.message_user(request, 'Selected companies suspended.', messages.WARNING)
+
+    @admin.action(description='Request more information (enter details in each company record first)')
+    def request_more_information(self, request, queryset):
+        for company in queryset:
+            if company.requested_information:
+                self.notify_company(company, company.approval_status)
+        self.message_user(request, 'Information request notifications sent where request text was entered.', messages.SUCCESS)
 
 
 @admin.register(EmailOTP)

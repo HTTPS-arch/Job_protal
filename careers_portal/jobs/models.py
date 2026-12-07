@@ -1,7 +1,6 @@
 import filetype
 import uuid
 import zipfile
-import filetype
 import logging
 import shutil
 import subprocess
@@ -16,7 +15,7 @@ from django.core.files.base import ContentFile
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
-from django.db import models
+from .storage import DatabaseStorage
 from django.db.models import Q
 from pypdf import PdfReader
 
@@ -226,6 +225,50 @@ def compress_resume_pdf(uploaded_file):
         return None
 
 
+
+MAX_COMPANY_DOCUMENT_MB = 5
+MAX_COMPANY_DOCUMENT_PAGES = 30
+
+def validate_company_document(file):
+    if file.size > MAX_COMPANY_DOCUMENT_MB * 1024 * 1024:
+        raise ValidationError(f'Each verification document must be {MAX_COMPANY_DOCUMENT_MB} MB or smaller.')
+    if Path(file.name).suffix.lower() != '.pdf':
+        raise ValidationError('Verification documents must be PDF files.')
+    try:
+        file.seek(0)
+        header = file.read(8)
+        if not header.startswith(b'%PDF-'):
+            raise ValidationError('The uploaded file is not a valid PDF.')
+        file.seek(0)
+        file.seek(0, 2)
+        file_size = file.tell()
+        if file_size < 100:
+            raise ValidationError('PDF document is empty or incomplete.')
+        file.seek(max(0, file_size - 2048))
+        if b'%%EOF' not in file.read():
+            raise ValidationError('PDF document is incomplete or corrupted.')
+        file.seek(0)
+        detected = filetype.guess(file.read(8192))
+        if detected and detected.mime != 'application/pdf':
+            raise ValidationError('Uploaded file content is not a PDF document.')
+        file.seek(0)
+        reader = PdfReader(file)
+        if reader.is_encrypted:
+            raise ValidationError('Password-protected PDF documents are not allowed.')
+        if len(reader.pages) > MAX_COMPANY_DOCUMENT_PAGES:
+            raise ValidationError(f'Document cannot exceed {MAX_COMPANY_DOCUMENT_PAGES} pages.')
+    except ValidationError:
+        raise
+    except Exception:
+        raise ValidationError('Unable to read this PDF. Upload a valid PDF document.')
+    finally:
+        file.seek(0)
+
+def company_document_path(instance, filename):
+    ext = Path(filename).suffix.lower()
+    return f'company-verification/{instance.pk or "new"}/{uuid.uuid4().hex}{ext}'
+
+
 class Department(models.Model):
     name = models.CharField(max_length=100, unique=True)
 
@@ -245,7 +288,7 @@ class JobQuerySet(models.QuerySet):
             closing_date__gte=timezone.localdate(),
         ).filter(
             Q(company__isnull=True) |
-            Q(company__approval_status='approved')
+            Q(company__approval_status='verified')
         )
 
     def expire_due(self):
@@ -547,18 +590,57 @@ class StoredFile(models.Model):
 
 class Company(models.Model):
     class ApprovalStatus(models.TextChoices):
-        PENDING = 'pending', 'Pending approval'
-        APPROVED = 'approved', 'Approved'
+        PENDING = 'pending', 'Pending'
+        VERIFIED = 'verified', 'Verified'
         REJECTED = 'rejected', 'Rejected'
+        SUSPENDED = 'suspended', 'Suspended'
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='company_profile')
     name = models.CharField(max_length=180)
+    name_key = models.CharField(max_length=180, unique=True, null=True, blank=True)
     email = models.EmailField(unique=True)
-    approval_status = models.CharField(max_length=12, choices=ApprovalStatus.choices, default=ApprovalStatus.PENDING)
+    contact_person_name = models.CharField(max_length=150, blank=True)
+    contact_person_email = models.EmailField(unique=True, null=True, blank=True)
+    phone = models.CharField(max_length=20, validators=[phone_validator], blank=True)
+    phone_verified = models.BooleanField(default=False)
+    website = models.URLField(max_length=255, blank=True)
+    domain = models.CharField(max_length=253, unique=True, db_index=True, null=True, blank=True)
+    address = models.TextField(blank=True)
+    gstin = models.CharField(max_length=15, blank=True, null=True, unique=True)
+    cin = models.CharField(max_length=21, blank=True, null=True, unique=True)
+    pan = models.CharField(max_length=10, blank=True)
+    gst_certificate = models.FileField(upload_to=company_document_path, storage=DatabaseStorage(), validators=[validate_company_document], blank=True)
+    incorporation_certificate = models.FileField(upload_to=company_document_path, storage=DatabaseStorage(), validators=[validate_company_document], blank=True)
+    email_verified = models.BooleanField(default=False)
+    approval_status = models.CharField(max_length=12, choices=ApprovalStatus.choices, default=ApprovalStatus.PENDING, db_index=True)
+    review_notes = models.TextField(blank=True)
+    requested_information = models.TextField(blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        self.name_key = ' '.join(self.name.casefold().split())
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.name} ({self.email})'
+
+
+class PhoneOTP(models.Model):
+    phone = models.CharField(max_length=20, db_index=True)
+    code_hash = models.CharField(max_length=256)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Phone OTP for {self.phone}'
 
 
 class EmailOTP(models.Model):

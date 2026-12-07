@@ -1,5 +1,5 @@
 from django import forms
-from .models import Application, Job
+from .models import Application, Job, validate_company_document
 
 
 class ApplicationForm(forms.ModelForm):
@@ -50,25 +50,68 @@ class ApplicationForm(forms.ModelForm):
         return email
 
 class CompanyRegistrationForm(forms.Form):
-    company_name = forms.CharField(
-        max_length=180,
-        label='Company Name',
-        widget=forms.TextInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'Enter company name'
-        })
-    )
+    company_name = forms.CharField(max_length=180, label='Legal company name', widget=forms.TextInput(attrs={'class': 'form-control'}))
+    email = forms.EmailField(label='Official company domain email', widget=forms.EmailInput(attrs={'class': 'form-control'}))
+    contact_person_name = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control'}))
+    contact_person_email = forms.EmailField(label='Contact person email (OTP will be sent here)', widget=forms.EmailInput(attrs={'class': 'form-control'}))
+    phone = forms.CharField(max_length=20, widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': '+91XXXXXXXXXX'}))
+    website = forms.URLField(widget=forms.URLInput(attrs={'class': 'form-control', 'placeholder': 'https://example.com'}))
+    address = forms.CharField(widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3}))
+    gstin = forms.CharField(max_length=15, required=False, widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': '15-character GSTIN'}))
+    cin = forms.CharField(max_length=21, required=False, widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': '21-character CIN'}))
+    pan = forms.CharField(max_length=10, required=False, widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': '10-character PAN'}))
+    gst_certificate = forms.FileField(required=False, validators=[validate_company_document], widget=forms.ClearableFileInput(attrs={'class': 'form-control', 'accept': '.pdf,application/pdf'}))
+    incorporation_certificate = forms.FileField(required=True, validators=[validate_company_document], widget=forms.ClearableFileInput(attrs={'class': 'form-control', 'accept': '.pdf,application/pdf'}))
+    verify_phone_now = forms.BooleanField(required=False, label='Verify phone by SMS OTP now', widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}))
 
-    email = forms.EmailField(
-        label='Company Email',
-        widget=forms.EmailInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'Enter company email'
-        })
-    )
+    FREE_EMAIL_DOMAINS = {'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'rediffmail.com'}
 
-    def clean_email(self):
-        return self.cleaned_data['email'].strip().lower()
+    def clean(self):
+        import re
+        from urllib.parse import urlparse
+        from .models import Company
+        data = super().clean()
+        official = (data.get('email') or '').strip().lower()
+        contact = (data.get('contact_person_email') or '').strip().lower()
+        website = data.get('website') or ''
+        official_domain = official.rsplit('@', 1)[-1] if '@' in official else ''
+        website_domain = (urlparse(website).hostname or '').lower().removeprefix('www.')
+        if official_domain in self.FREE_EMAIL_DOMAINS:
+            self.add_error('email', 'Free email providers are not allowed. Use your company domain email.')
+        if official_domain and website_domain and official_domain.removeprefix('www.') != website_domain:
+            self.add_error('email', 'Company email domain must match the website domain.')
+        if data.get('company_name') and Company.objects.filter(name_key=' '.join(data['company_name'].casefold().split())).exists():
+            self.add_error('company_name', 'A registration for this company name already exists.')
+        if official_domain and Company.objects.filter(domain=official_domain.removeprefix('www.')).exists():
+            self.add_error('email', 'A registration already exists for this company domain.')
+        gstin = (data.get('gstin') or '').strip().upper()
+        cin = (data.get('cin') or '').strip().upper()
+        pan = (data.get('pan') or '').strip().upper()
+        if gstin and not re.fullmatch(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]', gstin):
+            self.add_error('gstin', 'Enter a valid 15-character GSTIN format.')
+        if cin and not re.fullmatch(r'[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}', cin):
+            self.add_error('cin', 'Enter a valid 21-character CIN format.')
+        if pan and not re.fullmatch(r'[A-Z]{5}[0-9]{4}[A-Z]', pan):
+            self.add_error('pan', 'Enter a valid 10-character PAN format.')
+        if gstin and pan and gstin[2:12] != pan:
+            self.add_error('pan', 'PAN must match the PAN embedded in the GSTIN.')
+        if gstin and not data.get('gst_certificate'):
+            self.add_error('gst_certificate', 'Upload the GST certificate when providing a GSTIN.')
+        if gstin and Company.objects.filter(gstin=gstin).exists():
+            self.add_error('gstin', 'This GSTIN is already registered.')
+        if cin and Company.objects.filter(cin=cin).exists():
+            self.add_error('cin', 'This CIN is already registered.')
+        if official and Company.objects.filter(email__iexact=official).exists():
+            self.add_error('email', 'This official email is already registered.')
+        if contact and Company.objects.filter(contact_person_email__iexact=contact).exists():
+            self.add_error('contact_person_email', 'This contact email is already registered.')
+        data['email'] = official
+        data['contact_person_email'] = contact
+        data['gstin'] = gstin or None
+        data['cin'] = cin or None
+        data['pan'] = pan
+        data['domain'] = website_domain
+        return data
 
 
 class EmailOTPForm(forms.Form):
