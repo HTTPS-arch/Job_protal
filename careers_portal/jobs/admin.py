@@ -368,3 +368,18 @@ class EmailOTPAdmin(admin.ModelAdmin):
     readonly_fields = ('email', 'code_hash', 'ip_address', 'created_at', 'expires_at', 'attempts', 'consumed_at', 'locked_at')
     def has_add_permission(self, request):
         return False
+
+
+from .models import CandidateProfile, CandidateEmailOTP
+
+@admin.register(CandidateProfile)
+class CandidateProfileAdmin(admin.ModelAdmin):
+    list_display = ('full_name', 'user', 'phone', 'email_verified', 'created_at')
+    search_fields = ('full_name', 'user__email', 'phone')
+    readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(CandidateEmailOTP)
+class CandidateEmailOTPAdmin(admin.ModelAdmin):
+    list_display = ('email', 'created_at', 'expires_at', 'attempts', 'consumed_at')
+    search_fields = ('email',)
+    readonly_fields = ('email', 'code_hash', 'registration_data', 'created_at', 'expires_at', 'attempts', 'consumed_at')

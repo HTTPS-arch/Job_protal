@@ -1,0 +1,15 @@
+{% extends 'candidate/base.html' %}
+{% block title %}Candidate Login{% endblock %}
+{% block content %}
+<h2 class="fw-bold mb-2">Candidate Login</h2>
+<p class="text-secondary mb-4">Login to manage your profile and job applications.</p>
+<form method="post">{% csrf_token %}{% for field in form %}
+    <div class="mb-3">
+        <label class="form-label">{{ field.label }}</label>
+        {{ field }}{% for error in field.errors %}
+        <div class="text-danger small">{{ error }}</div>
+        {% endfor %}</div>
+        {% endfor %}
+        <button class="btn btn-primary w-100" type="submit">Login</button>
+    </form><p class="text-center mt-4 mb-0">New candidate? <a href="{% url 'candidate_register' %}">Create account</a></p>
+    {% endblock %}

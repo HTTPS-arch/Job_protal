@@ -197,3 +197,40 @@ class JobPostForm(forms.ModelForm):
         self.fields['salary_min'].required = False
         self.fields['salary_max'].required = False
         self.fields['salary_period'].required = False
+
+
+class CandidateRegistrationForm(forms.Form):
+    full_name = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Your full name'}))
+    email = forms.EmailField(widget=forms.EmailInput(attrs={'class': 'form-control', 'placeholder': 'you@example.com'}))
+    phone = forms.CharField(max_length=20, widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': '+91XXXXXXXXXX'}))
+    password = forms.CharField(min_length=8, widget=forms.PasswordInput(attrs={'class': 'form-control', 'placeholder': 'At least 8 characters'}))
+    confirm_password = forms.CharField(widget=forms.PasswordInput(attrs={'class': 'form-control', 'placeholder': 'Re-enter password'}))
+
+    def clean_email(self):
+        email = self.cleaned_data['email'].strip().lower()
+        from django.contrib.auth import get_user_model
+        if get_user_model().objects.filter(email__iexact=email).exists():
+            raise forms.ValidationError('An account with this email already exists. Please log in.')
+        return email
+
+    def clean(self):
+        data = super().clean()
+        if data.get('password') and data.get('confirm_password') and data['password'] != data['confirm_password']:
+            self.add_error('confirm_password', 'Passwords do not match.')
+        return data
+
+
+class CandidateLoginForm(forms.Form):
+    email = forms.EmailField(widget=forms.EmailInput(attrs={'class': 'form-control', 'placeholder': 'Email address'}))
+    password = forms.CharField(widget=forms.PasswordInput(attrs={'class': 'form-control', 'placeholder': 'Password'}))
+
+
+class CandidateProfileForm(forms.Form):
+    full_name = forms.CharField(max_length=150, widget=forms.TextInput(attrs={'class': 'form-control'}))
+    phone = forms.CharField(max_length=20, widget=forms.TextInput(attrs={'class': 'form-control'}))
+    location = forms.CharField(max_length=180, required=False, widget=forms.TextInput(attrs={'class': 'form-control'}))
+    headline = forms.CharField(max_length=180, required=False, widget=forms.TextInput(attrs={'class': 'form-control'}))
+    highest_qualification = forms.CharField(max_length=180, required=False, widget=forms.TextInput(attrs={'class': 'form-control'}))
+    skills = forms.CharField(required=False, widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3}))
+    linkedin_url = forms.URLField(required=False, widget=forms.URLInput(attrs={'class': 'form-control'}))
+    portfolio_url = forms.URLField(required=False, widget=forms.URLInput(attrs={'class': 'form-control'}))

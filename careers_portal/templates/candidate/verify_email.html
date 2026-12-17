@@ -1,0 +1,11 @@
+{% extends 'candidate/base.html' %}
+{% block title %}Verify Email{% endblock %}
+{% block content %}
+<h2 class="fw-bold mb-2">Verify your email</h2>
+<p class="text-secondary">We sent a 6-digit code to <strong>{{ email }}</strong>. The code expires in 5 minutes.</p>
+<form method="post">{% csrf_token %}<div class="mb-3"><label class="form-label" for="otp">Email verification code</label>
+    <input class="form-control form-control-lg" id="otp" name="otp" maxlength="6" minlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" required></div>
+    <button class="btn btn-primary w-100" type="submit">Verify Email & Create Account</button>
+</form>
+<p class="text-center mt-3"><a href="{% url 'candidate_register' %}">Start registration again</a></p>
+{% endblock %}

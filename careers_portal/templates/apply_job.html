@@ -43,8 +43,11 @@
                         </div>
                     {% endfor %}
 
+                    <div class="alert alert-info small">
+                        Before your application is submitted, verify your contact using the OTP sent to your selected email address or phone number.
+                    </div>
                     <button type="submit" class="btn btn-primary">
-                        Submit Application
+                        Continue to Verification
                     </button>
 
                     <a href="{% url 'job_detail' job.slug %}"

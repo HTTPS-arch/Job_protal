@@ -659,3 +659,37 @@ class EmailOTP(models.Model):
 
     def __str__(self):
         return f'OTP for {self.email} at {self.created_at:%Y-%m-%d %H:%M}'
+
+
+class CandidateProfile(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='candidate_profile')
+    full_name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=20, validators=[phone_validator])
+    location = models.CharField(max_length=180, blank=True)
+    headline = models.CharField(max_length=180, blank=True)
+    highest_qualification = models.CharField(max_length=180, blank=True)
+    skills = models.TextField(blank=True)
+    linkedin_url = models.URLField(blank=True)
+    portfolio_url = models.URLField(blank=True)
+    email_verified = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.full_name
+
+
+class CandidateEmailOTP(models.Model):
+    email = models.EmailField(db_index=True)
+    code_hash = models.CharField(max_length=256)
+    registration_data = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Candidate registration OTP for {self.email}'

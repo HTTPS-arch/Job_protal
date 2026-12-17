@@ -11,7 +11,7 @@ from functools import wraps
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import get_user_model, login, logout
+from django.contrib.auth import get_user_model, login, logout, authenticate
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.admin.views.decorators import staff_member_required
@@ -33,9 +33,10 @@ from .forms import (
     EmailOTPForm,
     VerifyOTPForm,
     JobPostForm,
+    CandidateRegistrationForm, CandidateLoginForm, CandidateProfileForm,
 )
 
-from .models import Application, Company, EmailOTP, PhoneOTP, Job
+from .models import Application, Company, EmailOTP, PhoneOTP, Job, CandidateProfile, CandidateEmailOTP
 
 
 User = get_user_model()
@@ -218,6 +219,108 @@ def _send_company_otp(request, email):
         raise
 
     return True
+
+
+
+
+# --------------------------------------------------
+# CANDIDATE ACCOUNT + EMAIL VERIFICATION
+# --------------------------------------------------
+
+def candidate_register(request):
+    if request.user.is_authenticated and not request.user.is_staff:
+        return redirect('candidate_profile')
+    form = CandidateRegistrationForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        email = form.cleaned_data['email']
+        recent = CandidateEmailOTP.objects.filter(email=email, created_at__gte=timezone.now()-timedelta(minutes=10)).count()
+        if recent >= 3:
+            messages.error(request, 'Too many OTP requests. Please try again after 10 minutes.')
+        else:
+            code = f'{secrets.randbelow(1000000):06d}'
+            data = {'full_name': form.cleaned_data['full_name'], 'phone': form.cleaned_data['phone'], 'password_hash': make_password(form.cleaned_data['password'])}
+            CandidateEmailOTP.objects.filter(email=email, consumed_at__isnull=True).update(consumed_at=timezone.now())
+            CandidateEmailOTP.objects.create(email=email, code_hash=make_password(code), registration_data=data, expires_at=timezone.now()+timedelta(minutes=5))
+            try:
+                send_mail('Verify your Avalanche Careers account', f'Your email verification code is {code}. It expires in 5 minutes.', settings.DEFAULT_FROM_EMAIL, [email], fail_silently=False)
+            except Exception:
+                logging.exception('Candidate registration OTP email failed')
+                CandidateEmailOTP.objects.filter(email=email, consumed_at__isnull=True).update(consumed_at=timezone.now())
+                messages.error(request, 'We could not send the verification email. Please try again later.')
+            else:
+                request.session['candidate_pending_email'] = email
+                messages.success(request, 'A verification code has been sent to your email.')
+                return redirect('candidate_verify_email')
+    return render(request, 'candidate/register.html', {'form': form})
+
+def candidate_verify_email(request):
+    email = request.session.get('candidate_pending_email')
+    if not email:
+        return redirect('candidate_register')
+    if request.method == 'POST':
+        code = request.POST.get('otp', '').strip()
+        challenge = CandidateEmailOTP.objects.filter(email=email, consumed_at__isnull=True).first()
+        if not challenge or challenge.expires_at <= timezone.now() or challenge.attempts >= 5:
+            messages.error(request, 'OTP expired or unavailable. Please register again.')
+        else:
+            challenge.attempts += 1
+            if check_password(code, challenge.code_hash):
+                data = challenge.registration_data
+                try:
+                    with transaction.atomic():
+                        user = User.objects.create_user(username=email[:150], email=email, password=None)
+                        user.password = data['password_hash']
+                        user.save(update_fields=['password'])
+                        CandidateProfile.objects.create(user=user, full_name=data['full_name'], phone=data['phone'], email_verified=True)
+                        challenge.consumed_at = timezone.now()
+                        challenge.save(update_fields=['attempts', 'consumed_at'])
+                except IntegrityError:
+                    messages.error(request, 'An account with this email already exists. Please log in.')
+                else:
+                    request.session.pop('candidate_pending_email', None)
+                    login(request, user)
+                    messages.success(request, 'Your email is verified and your account has been created.')
+                    return redirect('candidate_profile')
+            else:
+                challenge.save(update_fields=['attempts'])
+                messages.error(request, 'Incorrect OTP. Please try again.')
+    return render(request, 'candidate/verify_email.html', {'email': email})
+
+def candidate_login(request):
+    form = CandidateLoginForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        email = form.cleaned_data['email'].strip().lower()
+        user_record = User.objects.filter(email__iexact=email, is_active=True).first()
+        user = authenticate(request, username=user_record.username, password=form.cleaned_data['password']) if user_record else None
+        if user and hasattr(user, 'candidate_profile') and user.candidate_profile.email_verified:
+            login(request, user)
+            next_url = request.session.pop('candidate_next', '')
+            return redirect(next_url or 'candidate_profile')
+        messages.error(request, 'Invalid login details or candidate account not verified.')
+    return render(request, 'candidate/login.html', {'form': form})
+
+def candidate_profile(request):
+    if not request.user.is_authenticated or request.user.is_staff:
+        return redirect('candidate_login')
+    profile, _ = CandidateProfile.objects.get_or_create(user=request.user, defaults={'full_name': request.user.get_full_name() or request.user.username, 'phone': '0000000000'})
+    form = CandidateProfileForm(request.POST or None, initial={k: getattr(profile, k) for k in ['full_name','phone','location','headline','highest_qualification','skills','linkedin_url','portfolio_url']})
+    if request.method == 'POST' and form.is_valid():
+        for key, value in form.cleaned_data.items():
+            setattr(profile, key, value)
+        profile.save()
+        messages.success(request, 'Your candidate profile has been updated.')
+        return redirect('candidate_profile')
+    return render(request, 'candidate/profile.html', {'form': form, 'profile': profile})
+
+def candidate_logout(request):
+    if request.method == 'POST':
+        company_user_id = request.session.get(COMPANY_USER_SESSION_KEY)
+        company_expiry = request.session.get(COMPANY_EXPIRY_SESSION_KEY)
+        logout(request)
+        if company_user_id and company_expiry:
+            request.session[COMPANY_USER_SESSION_KEY] = company_user_id
+            request.session[COMPANY_EXPIRY_SESSION_KEY] = company_expiry
+    return redirect('home')
 
 
 # --------------------------------------------------
@@ -405,10 +508,11 @@ def job_detail(request, slug):
 
 
 def apply_job(request, slug):
-    job = get_object_or_404(
-        Job.objects.open(),
-        slug=slug,
-    )
+    job = get_object_or_404(Job.objects.open(), slug=slug)
+    if not request.user.is_authenticated or request.user.is_staff or not hasattr(request.user, 'candidate_profile'):
+        request.session['candidate_next'] = request.path
+        messages.info(request, 'Please log in or create a candidate account before applying.')
+        return redirect('candidate_login')
 
     if request.method == 'POST':
         form = ApplicationForm(
@@ -437,7 +541,8 @@ def apply_job(request, slug):
                 )
 
     else:
-        form = ApplicationForm(job=job)
+        profile = request.user.candidate_profile
+        form = ApplicationForm(job=job, initial={'full_name': profile.full_name, 'email': request.user.email, 'phone': profile.phone, 'linkedin_url': profile.linkedin_url, 'portfolio_url': profile.portfolio_url})
 
     return render(
         request,

@@ -44,4 +44,10 @@ urlpatterns = [
         views.company_delete_application,
         name='company_delete_application',
     ),
+
+    path('candidate/register/', views.candidate_register, name='candidate_register'),
+    path('candidate/verify-email/', views.candidate_verify_email, name='candidate_verify_email'),
+    path('candidate/login/', views.candidate_login, name='candidate_login'),
+    path('candidate/profile/', views.candidate_profile, name='candidate_profile'),
+    path('candidate/logout/', views.candidate_logout, name='candidate_logout'),
 ]
