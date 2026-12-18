@@ -14,3 +14,24 @@ __pycache__/
 .mypy_cache/
 htmlcov/
 .coverage
+
+# Python virtual environment
+.venv/
+
+# Google OAuth credentials
+token.json
+client_secret_*.json
+
+# Temporary backups and test artifacts
+*.backup
+*.save
+Registered_Company_Can_Post_Jobs/DS_Store.zip
+careers_portal/jobs/views.py.before_razorpay_backup
+
+# Incomplete browser downloads
+Registered_Company_Can_Post_Jobs/*.crdownload
+
+# Website temporary files and server backup artifacts
+Registered_Company_Can_Post_Jobs/DS_Store*
+Registered_Company_Can_Post_Jobs/*.bak*
+Registered_Company_Can_Post_Jobs/htaccess.phpupgrader*

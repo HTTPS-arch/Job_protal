@@ -1,0 +1,337 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Post a Job | Avalanche High-Tech Enterprises</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <style>
+        body {
+            background: #f4f6fb;
+            font-family: Arial, sans-serif;
+        }
+
+        .navbar {
+            background: white;
+            padding: 18px 30px;
+            box-shadow: 0 2px 10px #ddd;
+        }
+
+        .form-container {
+            max-width: 850px;
+            margin: 40px auto;
+            background: white;
+            padding: 35px;
+            border-radius: 15px;
+            box-shadow: 0 4px 20px rgba(0,0,0,.06);
+        }
+
+        .form-control, .form-select {
+            padding: 11px;
+        }
+
+        .submit-btn {
+            background: #2878eb;
+            color: white;
+            padding: 12px 25px;
+            border: none;
+            border-radius: 7px;
+        }
+
+        .submit-btn:hover {
+            background: #155fc5;
+        }
+
+        .required {
+            color: red;
+        }
+    </style>
+</head>
+
+<body>
+
+<nav class="navbar">
+    <div class="container">
+        <h4 class="text-primary mb-0">Post a Job</h4>
+        <a href="company-dashboard.html" class="btn btn-outline-primary">
+            Back to Dashboard
+        </a>
+    </div>
+</nav>
+
+<div class="container">
+    <div class="form-container">
+
+        <h2 class="mb-2">Create Job Posting</h2>
+        <p class="text-muted mb-4">
+            Enter the details of your job opportunity.
+        </p>
+
+        <div id="message"></div>
+
+        <form id="jobForm">
+
+            <div class="mb-3">
+                <label class="form-label">Job Title <span class="required">*</span></label>
+                <input type="text" class="form-control" id="jobTitle"
+                       placeholder="Example: Full Stack Developer"
+                       maxlength="100" required>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Job Description <span class="required">*</span></label>
+                <textarea class="form-control" id="jobDescription"
+                          rows="5" maxlength="5000"
+                          placeholder="Describe the job responsibilities and requirements..."
+                          required></textarea>
+                <small class="text-muted">You can type or paste the job description.</small>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Job Location <span class="required">*</span></label>
+                <input type="text" class="form-control" id="jobLocation"
+                       placeholder="Example: Hyderabad, Telangana"
+                       maxlength="100" required>
+            </div>
+
+            <div class="row">
+
+                <div class="col-md-6 mb-3">
+                    <label class="form-label">Minimum Salary (₹) <span class="required">*</span></label>
+                    <input type="number" class="form-control" id="minSalary"
+                           min="0" max="100000000" placeholder="20000" required>
+                </div>
+
+                <div class="col-md-6 mb-3">
+                    <label class="form-label">Maximum Salary (₹) <span class="required">*</span></label>
+                    <input type="number" class="form-control" id="maxSalary"
+                           min="0" max="100000000" placeholder="40000" required>
+                </div>
+
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Job Type <span class="required">*</span></label>
+                <select class="form-select" id="jobType" required>
+                    <option value="">Select Job Type</option>
+                    <option>Full Time</option>
+                    <option>Part Time</option>
+                    <option>Internship</option>
+                    <option>Contract</option>
+                    <option>Remote</option>
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Experience Level <span class="required">*</span></label>
+                <select class="form-select" id="experience" required>
+                    <option value="">Select Experience</option>
+                    <option>Fresher</option>
+                    <option>0-1 Years</option>
+                    <option>1-3 Years</option>
+                    <option>3-5 Years</option>
+                    <option>5+ Years</option>
+                </select>
+            </div>
+
+            <div class="mb-4">
+                <label class="form-label">Required Skills <span class="required">*</span></label>
+                <input type="text" class="form-control" id="skills"
+                       placeholder="HTML, CSS, JavaScript, Python"
+                       maxlength="300" required>
+                <small class="text-muted">Separate skills using commas.</small>
+            </div>
+
+            <button type="submit" class="submit-btn">
+                Preview Job
+            </button>
+
+            <a href="company-dashboard.html"
+               class="btn btn-outline-secondary ms-2">
+                Cancel
+            </a>
+
+        </form>
+
+    </div>
+</div>
+
+<script>
+// Get logged-in company
+let company = JSON.parse(
+    localStorage.getItem("loggedInCompany") || "null"
+);
+
+const editingJobId = localStorage.getItem("editingJobId");
+let existingJob = null;
+
+// Load the selected job when editing
+if (editingJobId) {
+    const allJobs = JSON.parse(
+        localStorage.getItem("companyJobs") || "[]"
+    );
+
+    existingJob = allJobs.find(
+        j => String(j.id) === String(editingJobId)
+    );
+
+    if (!existingJob) {
+        alert("The job you want to edit was not found.");
+        localStorage.removeItem("editingJobId");
+        localStorage.removeItem("jobDraft");
+        window.location.href = "my-jobs.html";
+    }
+}
+
+// Check company eligibility
+function checkCompanyEligibility() {
+    company = JSON.parse(
+        localStorage.getItem("loggedInCompany") || "null"
+    );
+
+    if (!company) {
+        alert("Please login as a company first.");
+        window.location.href = "company-login.html";
+        return false;
+    }
+
+    if (company.status !== "Verified") {
+        alert("Only verified companies can post or edit jobs.");
+        window.location.href = "company-dashboard.html";
+        return false;
+    }
+
+    const plan = String(company.plan || "").trim().toLowerCase();
+
+    if (!plan || plan === "no active plan" || plan === "expired") {
+        alert("Your subscription plan is not active.");
+        window.location.href = "company-dashboard.html";
+        return false;
+    }
+
+    if (
+        company.planExpiryDate &&
+        new Date(company.planExpiryDate) < new Date()
+    ) {
+        alert("Your subscription has expired.");
+        window.location.href = "company-dashboard.html";
+        return false;
+    }
+
+    // Credits are required only for a new job
+    if (!editingJobId && Number(company.credits || 0) <= 0) {
+        alert("You do not have sufficient job posting credits.");
+        window.location.href = "company-dashboard.html";
+        return false;
+    }
+
+    return true;
+}
+
+if (!checkCompanyEligibility()) {
+    throw new Error("Company is not eligible.");
+}
+
+// Fill the form with existing job details
+if (editingJobId && existingJob) {
+    document.querySelector("h2").textContent = "Edit Job Posting";
+    document.querySelector(".submit-btn").textContent = "Preview Updated Job";
+
+    document.getElementById("jobTitle").value = existingJob.title || "";
+    document.getElementById("jobDescription").value = existingJob.description || "";
+    document.getElementById("jobLocation").value = existingJob.location || "";
+    document.getElementById("minSalary").value = existingJob.minSalary ?? "";
+    document.getElementById("maxSalary").value = existingJob.maxSalary ?? "";
+    document.getElementById("jobType").value = existingJob.jobType || "";
+    document.getElementById("experience").value = existingJob.experience || "";
+    document.getElementById("skills").value = existingJob.skills || "";
+}
+
+// Job form submission
+document.getElementById("jobForm").addEventListener("submit", function(event) {
+    event.preventDefault();
+
+    if (!checkCompanyEligibility()) return;
+
+    const title = document.getElementById("jobTitle").value.trim();
+    const description = document.getElementById("jobDescription").value.trim();
+    const location = document.getElementById("jobLocation").value.trim();
+
+    const minSalary = Number(document.getElementById("minSalary").value);
+    const maxSalary = Number(document.getElementById("maxSalary").value);
+
+    const jobType = document.getElementById("jobType").value;
+    const experience = document.getElementById("experience").value;
+    const skills = document.getElementById("skills").value.trim();
+
+    const message = document.getElementById("message");
+
+    if (!title || !description || !location || !jobType || !experience || !skills) {
+        message.textContent = "Please fill in all required fields.";
+        message.className = "alert alert-danger";
+        return;
+    }
+
+    if (
+        !Number.isFinite(minSalary) ||
+        !Number.isFinite(maxSalary) ||
+        minSalary < 0 ||
+        maxSalary < minSalary
+    ) {
+        message.textContent = "Please enter a valid salary range.";
+        message.className = "alert alert-danger";
+        return;
+    }
+
+    const suspiciousLinks = /(?:https?:\/\/|www\.|javascript:|data:)/i;
+
+    if (
+        suspiciousLinks.test(title) ||
+        suspiciousLinks.test(description) ||
+        suspiciousLinks.test(location) ||
+        suspiciousLinks.test(skills)
+    ) {
+        message.textContent = "Suspicious links are not allowed in job details.";
+        message.className = "alert alert-danger";
+        return;
+    }
+
+    // Preserve the original job ID and existing information when editing
+    const job = {
+        ...(existingJob || {}),
+        id: existingJob ? existingJob.id : Date.now(),
+
+        title,
+        description,
+        location,
+        minSalary,
+        maxSalary,
+        jobType,
+        experience,
+        skills,
+
+        companyName: company.name || company.companyName || "",
+        companyEmail: company.email || company.companyEmail || "",
+        companyStatus: company.status,
+
+        status: existingJob ? existingJob.status : "Draft"
+    };
+
+    localStorage.setItem("jobDraft", JSON.stringify(job));
+
+    window.location.href = "job-preview.html";
+});
+</script>
+
+
+
+   
+
+          
+</script>
+
+</body>
+</html>

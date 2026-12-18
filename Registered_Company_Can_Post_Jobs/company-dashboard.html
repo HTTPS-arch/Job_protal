@@ -1,0 +1,176 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Company Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <style>
+        body {
+            background: #f4f6fb;
+            font-family: Arial, sans-serif;
+        }
+
+        .navbar {
+            background: #ffffff;
+            padding: 18px 30px;
+            box-shadow: 0 2px 10px #ddd;
+        }
+
+        .dashboard {
+            padding: 40px 0;
+        }
+
+        .dashboard-card {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 3px 15px rgba(0,0,0,.06);
+            height: 100%;
+        }
+
+        .verified {
+            background: #d1fae5;
+            color: #047857;
+            padding: 7px 14px;
+            border-radius: 20px;
+            font-size: 13px;
+        }
+
+        .unverified {
+            background: #fee2e2;
+            color: #b91c1c;
+            padding: 7px 14px;
+            border-radius: 20px;
+            font-size: 13px;
+        }
+
+        .action-btn {
+            background: #2878eb;
+            color: white;
+            padding: 12px 20px;
+            border-radius: 7px;
+            text-decoration: none;
+            display: inline-block;
+        }
+
+        .action-btn:hover {
+            background: #155fc5;
+            color: white;
+        }
+    </style>
+</head>
+
+<body>
+
+<nav class="navbar">
+    <div class="container">
+        <h4 class="text-primary mb-0">Company Dashboard</h4>
+        <button class="btn btn-outline-danger btn-sm" onclick="logout()">
+            Logout
+        </button>
+    </div>
+</nav>
+
+<div class="container dashboard">
+
+    <h2 id="welcome">Welcome</h2>
+    <p class="text-muted">Manage your company job postings here.</p>
+
+    <div class="row g-4 mt-2">
+
+        <div class="col-md-4">
+            <div class="dashboard-card">
+                <h5>Company Status</h5>
+                <h3 id="companyStatus" class="mt-3"></h3>
+                <p class="text-muted">Your verification status</p>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="dashboard-card">
+                <h5>Subscription Plan</h5>
+                <h3 id="companyPlan" class="mt-3"></h3>
+                <p class="text-muted">Current plan</p>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="dashboard-card">
+                <h5>Available Credits</h5>
+                <h3 id="companyCredits" class="mt-3"></h3>
+                <p class="text-muted">Credits available for job posting</p>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="dashboard-card mt-4">
+        <h4>Job Management</h4>
+        <p class="text-muted">Create and manage your job advertisements.</p>
+
+        <a href="post-job.html" class="action-btn" id="postButton">
+            + Post a Job
+        </a>
+
+        <a href="my-jobs.html" class="btn btn-outline-primary ms-2">
+            My Jobs
+        </a>
+        <a href="admin-review.html" class="btn btn-outline-danger ms-2">
+           Admin Review
+         </a>
+
+        <p id="warning" class="mt-3"></p>
+    </div>
+
+</div>
+
+<script>
+    const company = JSON.parse(
+        localStorage.getItem("loggedInCompany") || "null"
+    );
+
+    if (!company) {
+        window.location.href = "company-login.html";
+    } else {
+        document.getElementById("welcome").textContent =
+            "Welcome, " + company.name;
+
+        const status = document.getElementById("companyStatus");
+
+        status.textContent = company.status;
+        status.className = company.status === "Verified"
+            ? "verified"
+            : "unverified";
+
+        document.getElementById("companyPlan").textContent =
+            company.plan;
+
+        document.getElementById("companyCredits").textContent =
+            company.credits;
+
+        if (company.status !== "Verified") {
+            document.getElementById("postButton").style.display = "none";
+            document.getElementById("warning").textContent =
+                "Your company is not verified. Job posting is unavailable.";
+            document.getElementById("warning").className =
+                "text-danger mt-3";
+        } else if (Number(company.credits || 0) <= 0) {
+            document.getElementById("postButton").style.display = "none";
+            document.getElementById("warning").textContent =
+                "You have no available credits.";
+            document.getElementById("warning").className =
+                "text-danger mt-3";
+        }
+    }
+
+    function logout() {
+        localStorage.removeItem("loggedInCompany");
+        window.location.href = "company-login.html";
+    }
+</script>
+
+</body>
+</html>

@@ -1,0 +1,350 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Job Preview | Avalanche High-Tech Enterprises</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <style>
+        body {
+            background: #f4f6fb;
+            font-family: Arial, sans-serif;
+        }
+
+        .navbar {
+            background: white;
+            padding: 18px 30px;
+            box-shadow: 0 2px 10px #ddd;
+        }
+
+        .preview-container {
+            max-width: 850px;
+            margin: 40px auto;
+            background: white;
+            padding: 35px;
+            border-radius: 15px;
+            box-shadow: 0 4px 20px rgba(0,0,0,.06);
+        }
+
+        .job-info {
+            background: #f8faff;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+
+        .verified {
+            background: #d1fae5;
+            color: #047857;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 13px;
+        }
+
+        .publish-btn {
+            background: #198754;
+            color: white;
+            border: none;
+            padding: 12px 25px;
+            border-radius: 7px;
+        }
+
+        .publish-btn:hover {
+            background: #146c43;
+        }
+    </style>
+</head>
+
+<body>
+
+<nav class="navbar">
+    <div class="container">
+        <h4 class="text-primary mb-0">Job Preview</h4>
+        <a href="company-dashboard.html" class="btn btn-outline-primary">
+            Dashboard
+        </a>
+    </div>
+</nav>
+
+<div class="container">
+    <div class="preview-container">
+
+        <h2 class="mb-2">Review Your Job Posting</h2>
+        <p class="text-muted">
+            Please check the details before confirming publication.
+        </p>
+
+        <div id="jobDetails" class="job-info mt-4"></div>
+
+        <div id="message"></div>
+
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-outline-primary" onclick="editJob()">
+                Edit Job
+            </button>
+
+            <button class="publish-btn" onclick="publishJob()">
+                Confirm & Publish
+            </button>
+
+            <a href="post-job.html" class="btn btn-outline-secondary">
+                Cancel
+            </a>
+        </div>
+
+    </div>
+</div>
+
+<script>
+    const company = JSON.parse(
+        localStorage.getItem("loggedInCompany") || "null"
+    );
+
+    const job = JSON.parse(
+        localStorage.getItem("jobDraft") || "null"
+    );
+
+    if (!company || !job) {
+        alert("Please login and create a job first.");
+        window.location.href = "company-login.html";
+    } else {
+
+        const details = document.getElementById("jobDetails");
+
+        function addRow(label, value) {
+            const row = document.createElement("p");
+            const strong = document.createElement("strong");
+
+            strong.textContent = label + ": ";
+            row.appendChild(strong);
+            row.appendChild(document.createTextNode(value));
+
+            details.appendChild(row);
+        }
+
+        const heading = document.createElement("h3");
+        heading.textContent = job.title;
+        details.appendChild(heading);
+
+        const badge = document.createElement("span");
+        badge.className = "verified";
+        badge.textContent = "Verified Company";
+        details.appendChild(badge);
+
+        const separator = document.createElement("hr");
+        details.appendChild(separator);
+
+        addRow("Company", company.name);
+        addRow("Location", job.location);
+        addRow("Salary", "₹" + job.minSalary + " - ₹" + job.maxSalary);
+        addRow("Job Type", job.jobType);
+        addRow("Experience", job.experience);
+        addRow("Skills", job.skills);
+
+        const descriptionHeading = document.createElement("h5");
+        descriptionHeading.textContent = "Job Description";
+        details.appendChild(descriptionHeading);
+
+        const description = document.createElement("p");
+        description.style.whiteSpace = "pre-wrap";
+        description.textContent = job.description;
+        details.appendChild(description);
+    }
+
+    function editJob() {
+        window.location.href = "post-job.html";
+    }
+
+let isPublishing = false;
+
+function publishJob() {
+    if (isPublishing) return;
+
+    if (!company || !job) {
+        alert("Company or job details are missing.");
+        return;
+    }
+
+    if (!localStorage.getItem("jobDraft")) {
+        alert("This job has already been submitted.");
+        return;
+    }
+
+    if (company.status !== "Verified") {
+        alert("Only verified companies can publish jobs.");
+        return;
+    }
+
+    // Check subscription plan eligibility
+    const planExpiry = company.planExpiry
+        ? new Date(company.planExpiry + "T23:59:59").getTime()
+        : 0;
+
+    if (
+        company.planStatus !== "Active" ||
+        !company.planExpiry ||
+        Number.isNaN(planExpiry) ||
+        planExpiry < Date.now()
+    ) {
+        alert("Your subscription plan is inactive or expired. Please renew your plan to publish jobs.");
+        return;
+    }
+
+    const editingJobId = localStorage.getItem("editingJobId");
+
+    const jobs = JSON.parse(
+        localStorage.getItem("companyJobs") || "[]"
+    );
+
+    const editIndex = editingJobId
+        ? jobs.findIndex(j => String(j.id) === String(editingJobId))
+        : -1;
+
+    const existingJob = editIndex >= 0 ? jobs[editIndex] : null;
+
+    if (editingJobId && !existingJob) {
+        alert("Original job not found. Please return to My Jobs.");
+        return;
+    }
+
+        
+    // Daily job posting limit
+    const DAILY_JOB_LIMIT = 5;
+
+    if (!existingJob) {
+        const today = new Date().toDateString();
+
+        const todayPostCount = jobs.filter(j => {
+            const sameCompany =
+                String(j.companyEmail || "").trim().toLowerCase() ===
+                String(company.email || company.companyEmail || "").trim().toLowerCase();
+
+            const postedToday = j.postedDate &&
+                new Date(j.postedDate).toDateString() === today;
+
+            return sameCompany && postedToday;
+        }).length;
+
+        if (todayPostCount >= DAILY_JOB_LIMIT) {
+            alert("Daily job posting limit reached. You can post only 5 new jobs per day.");
+            return;
+        }
+    }
+
+    const availableCredits = Number(company.credits || 0);
+
+    // Check credits only when creating a new job
+    if (!existingJob && availableCredits <= 0) {
+        alert("Insufficient job posting credits.");
+        window.location.href = "company-dashboard.html";
+        return;
+    }
+
+    const content = (
+        job.title + " " +
+        job.description + " " +
+        job.skills
+    ).toLowerCase();
+
+    const bannedWords = [
+        "pay to apply",
+        "registration fee",
+        "fake job",
+        "guaranteed income",
+        "easy money",
+        "pay to get job"
+    ];
+
+    const reasons = [];
+
+    bannedWords.forEach(word => {
+        if (content.includes(word)) {
+            reasons.push("Banned phrase detected: " + word);
+        }
+    });
+
+    const publishedJob = {
+        ...(existingJob || {}),
+        ...job,
+
+        id: existingJob ? existingJob.id : Date.now(),
+
+        companyName: company.name || company.companyName || "",
+        companyEmail: company.email || company.companyEmail || "",
+        companyStatus: company.status || "",
+
+        postedDate: existingJob
+            ? existingJob.postedDate
+            : new Date().toISOString(),
+
+        expiryDate: existingJob
+            ? existingJob.expiryDate
+            : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+
+        applicationCount: existingJob
+            ? Number(existingJob.applicationCount || 0)
+            : 0,
+
+        creditDeducted: existingJob
+            ? Boolean(existingJob.creditDeducted)
+            : false
+    };
+
+    isPublishing = true;
+
+    if (reasons.length > 0) {
+        publishedJob.status = "Pending Review";
+        publishedJob.moderationStatus = "Pending Review";
+        publishedJob.moderationReasons = reasons;
+    } else if (existingJob) {
+        // Keep the existing job's current status when editing
+        publishedJob.status = existingJob.status;
+        publishedJob.moderationStatus =
+            existingJob.moderationStatus || "Approved";
+        publishedJob.moderationReasons =
+            existingJob.moderationReasons || [];
+    } else {
+        // New normal job
+        publishedJob.status = "Live";
+        publishedJob.moderationStatus = "Approved";
+        publishedJob.moderationReasons = [];
+
+        company.credits = availableCredits - 1;
+        publishedJob.creditDeducted = true;
+
+        localStorage.setItem(
+            "loggedInCompany",
+            JSON.stringify(company)
+        );
+    }
+
+    if (existingJob) {
+        jobs[editIndex] = publishedJob;
+    } else {
+        jobs.push(publishedJob);
+    }
+
+    localStorage.setItem("companyJobs", JSON.stringify(jobs));
+    localStorage.removeItem("jobDraft");
+    localStorage.removeItem("editingJobId");
+
+    alert(
+        existingJob
+            ? "Job updated successfully. No additional credit deducted."
+            : reasons.length > 0
+                ? "Job submitted successfully! Pending admin review."
+                : "Job published successfully! One credit deducted. Remaining credits: " + company.credits
+    );
+
+    window.location.href = "my-jobs.html";
+}
+   
+
+</script>
+
+</body>
+</html>
+

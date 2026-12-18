@@ -1,0 +1,357 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Job Review | Avalanche High-Tech Enterprises</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <style>
+        body {
+            background: #f4f6fb;
+            font-family: Arial, sans-serif;
+        }
+
+        .navbar {
+            background: white;
+            padding: 18px 30px;
+            box-shadow: 0 2px 10px #ddd;
+        }
+
+        .main-container {
+            max-width: 1100px;
+            margin: 40px auto;
+        }
+
+        .review-card {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            box-shadow: 0 3px 15px rgba(0,0,0,.05);
+        }
+
+        .flagged {
+            background: #fee2e2;
+            color: #b91c1c;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 13px;
+        }
+
+        .pending {
+            background: #fef3c7;
+            color: #92400e;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 13px;
+        }
+
+        .reason {
+            background: #fff5f5;
+            border-left: 4px solid #dc3545;
+            padding: 12px;
+            margin: 15px 0;
+        }
+
+        .empty-message {
+            background: white;
+            padding: 35px;
+            text-align: center;
+            border-radius: 12px;
+        }
+    </style>
+</head>
+
+<body>
+
+<nav class="navbar">
+    <div class="container">
+        <h4 class="text-primary mb-0">Admin Review Panel</h4>
+        <a href="company-dashboard.html" class="btn btn-outline-primary">
+            Dashboard
+        </a>
+    </div>
+</nav>
+
+<div class="container main-container">
+
+    <h2>Job Moderation</h2>
+    <p class="text-muted">
+        Review suspicious job postings before publication.
+    </p>
+
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <div class="review-card">
+                <h6>Pending Review</h6>
+                <h2 id="pendingCount">0</h2>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="review-card">
+                <h6>Approved</h6>
+                <h2 id="approvedCount">0</h2>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="review-card">
+                <h6>Rejected</h6>
+                <h2 id="rejectedCount">0</h2>
+            </div>
+        </div>
+    </div>
+
+    <h4 class="mb-3">Flagged Jobs – Admin Review Queue</h4>
+
+    <div id="reviewList"></div>
+
+</div>
+
+<script>
+    // Demo moderation rules
+    const bannedWords = [
+        "illegal job",
+        "fake job",
+        "guaranteed income",
+        "easy money",
+        "pay to apply",
+        "registration fee",
+        "pay to get job",
+        "no interview guaranteed"
+    ];
+
+    const scamPatterns = [
+        "send money",
+        "deposit money",
+        "pay before joining",
+        "bank password",
+        "share otp",
+        "processing fee"
+    ];
+
+    function checkModeration(job) {
+        const content = (
+            job.title + " " +
+            job.description + " " +
+            job.skills
+        ).toLowerCase();
+
+        const reasons = [];
+
+        bannedWords.forEach(word => {
+            if (content.includes(word)) {
+                reasons.push("Banned phrase detected: " + word);
+            }
+        });
+
+        scamPatterns.forEach(pattern => {
+            if (content.includes(pattern)) {
+                reasons.push("Suspicious scam pattern: " + pattern);
+            }
+        });
+
+        if (/(?:https?:\/\/|www\.)/i.test(content)) {
+            reasons.push("External link detected");
+        }
+
+        return reasons;
+    }
+
+    function getJobs() {
+        return JSON.parse(
+            localStorage.getItem("companyJobs") || "[]"
+        );
+    }
+
+    function saveJobs(jobs) {
+        localStorage.setItem("companyJobs", JSON.stringify(jobs));
+    }
+
+    function renderReviews() {
+        const jobs = getJobs();
+
+        // Automatically identify suspicious jobs.
+        jobs.forEach(job => {
+            if (!job.moderationStatus ||
+                job.moderationStatus === "Pending Review") {
+
+                const reasons = checkModeration(job);
+
+                if (reasons.length > 0) {
+                    job.moderationStatus = "Pending Review";
+                    job.moderationReasons = reasons;
+
+                    // Flagged jobs must not remain publicly live.
+                    job.status = "Pending Review";
+                } else if (!job.moderationStatus) {
+                    job.moderationStatus = "Approved";
+                }
+            }
+        });
+
+        saveJobs(jobs);
+
+        const pending = jobs.filter(
+            j => j.moderationStatus === "Pending Review"
+        );
+
+        const approved = jobs.filter(
+            j => j.moderationStatus === "Approved"
+        );
+
+        const rejected = jobs.filter(
+            j => j.moderationStatus === "Rejected"
+        );
+
+        document.getElementById("pendingCount").textContent = pending.length;
+        document.getElementById("approvedCount").textContent = approved.length;
+        document.getElementById("rejectedCount").textContent = rejected.length;
+
+        const list = document.getElementById("reviewList");
+        list.replaceChildren();
+
+        if (pending.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "empty-message";
+            empty.textContent = "No jobs are waiting for admin review.";
+            list.appendChild(empty);
+            return;
+        }
+
+        pending.forEach(job => {
+            const card = document.createElement("div");
+            card.className = "review-card";
+
+            const title = document.createElement("h4");
+            title.textContent = job.title;
+
+            const company = document.createElement("p");
+            company.textContent = "Company: " + job.companyName;
+
+            const location = document.createElement("p");
+            location.textContent = "Location: " + job.location;
+
+            const description = document.createElement("p");
+            description.textContent = "Description: " + job.description;
+
+            const badge = document.createElement("span");
+            badge.className = "pending";
+            badge.textContent = "Pending Review";
+
+            const reasonBox = document.createElement("div");
+            reasonBox.className = "reason";
+
+            const reasonTitle = document.createElement("strong");
+            reasonTitle.textContent = "Moderation Reasons";
+
+            const reasonList = document.createElement("ul");
+
+            (job.moderationReasons || []).forEach(reason => {
+                const item = document.createElement("li");
+                item.textContent = reason;
+                reasonList.appendChild(item);
+            });
+
+            reasonBox.append(reasonTitle, reasonList);
+
+            const buttons = document.createElement("div");
+            buttons.className = "d-flex gap-2";
+
+            const approve = document.createElement("button");
+            approve.className = "btn btn-success";
+            approve.textContent = "Approve";
+            approve.onclick = () => reviewJob(job.id, "Approved");
+
+            const reject = document.createElement("button");
+            reject.className = "btn btn-danger";
+            reject.textContent = "Reject";
+            reject.onclick = () => reviewJob(job.id, "Rejected");
+
+            buttons.append(approve, reject);
+
+            card.append(
+                title, badge, company,
+                location, description,
+                reasonBox, buttons
+            );
+
+            list.appendChild(card);
+        });
+    }
+
+    
+function reviewJob(id, decision) {
+    const jobs = getJobs();
+    const job = jobs.find(j => j.id === id);
+
+    if (!job) {
+        alert("Job not found.");
+        return;
+    }
+
+    if (job.moderationStatus !== "Pending Review") {
+        alert("This job has already been reviewed.");
+        return;
+    }
+
+    const company = JSON.parse(
+        localStorage.getItem("loggedInCompany") || "null"
+    );
+
+    if (decision === "Approved") {
+
+        if (!company || company.name !== job.companyName) {
+            alert("Company account not found in this demo.");
+            return;
+        }
+
+        if (!job.creditDeducted) {
+
+            if (Number(company.credits) <= 0) {
+                alert("Insufficient credits to approve this job.");
+                return;
+            }
+
+            company.credits = Number(company.credits) - 1;
+
+            job.creditDeducted = true;
+
+            localStorage.setItem(
+                "loggedInCompany",
+                JSON.stringify(company)
+            );
+        }
+
+        job.moderationStatus = "Approved";
+        job.moderationReasons = [];
+        job.status = "Live";
+
+        job.expiryDate = new Date(
+            Date.now() + 30 * 24 * 60 * 60 * 1000
+        ).toISOString();
+
+    } else if (decision === "Rejected") {
+
+        job.moderationStatus = "Rejected";
+        job.status = "Rejected";
+
+    } else {
+        return;
+    }
+
+    saveJobs(jobs);
+    renderReviews();
+
+    alert("Job " + decision.toLowerCase() + " successfully.");
+}  
+// Load jobs when Admin Review page opens
+renderReviews();  
+</script>
+
+</body>
+</html>

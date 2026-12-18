@@ -1,0 +1,747 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Jobs | Avalanche High-Tech Enterprises</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <style>
+        body {
+            background: #f4f6fb;
+            font-family: Arial, sans-serif;
+        }
+
+        .navbar {
+            background: white;
+            padding: 18px 30px;
+            box-shadow: 0 2px 10px #ddd;
+        }
+
+        .container-main {
+            max-width: 1100px;
+            margin: 40px auto;
+        }
+
+        .job-card {
+            background: white;
+            padding: 25px;
+            margin-bottom: 20px;
+            border-radius: 12px;
+            box-shadow: 0 3px 15px rgba(0,0,0,.05);
+        }
+
+        .status {
+            display: inline-block;
+            padding: 6px 13px;
+            border-radius: 20px;
+            font-size: 13px;
+            background: #d1fae5;
+            color: #047857;
+        }
+
+        .status.paused {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .status.closed,
+        .status.expired {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+
+        .status.pending-review {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .verified {
+            color: #047857;
+            font-size: 13px;
+            font-weight: bold;
+        }
+
+        .job-card h4 {
+            margin-bottom: 12px;
+        }
+
+        .job-card p {
+            margin-top: 12px;
+        }
+
+        @media (max-width: 576px) {
+            .navbar {
+                padding: 15px;
+            }
+
+            .container-main {
+                margin: 25px auto;
+                padding: 0 15px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<nav class="navbar">
+    <div class="container d-flex justify-content-between align-items-center">
+        <h4 class="text-primary mb-0">My Jobs Dashboard</h4>
+
+        <a href="company-dashboard.html"
+           class="btn btn-outline-primary">
+            Back to Dashboard
+        </a>
+    </div>
+</nav>
+
+<div class="container container-main">
+
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
+        <div>
+            <h2>My Jobs</h2>
+            <p class="text-muted">
+                Manage your published job advertisements.
+            </p>
+        </div>
+
+        <a href="post-job.html" class="btn btn-primary">
+            + Post New Job
+        </a>
+    </div>
+
+    <!-- Dashboard Statistics -->
+
+    <div class="row g-3 mb-4">
+
+        <div class="col-md-3 col-6">
+            <div class="job-card">
+                <h6>Total Jobs</h6>
+                <h3 id="totalJobs">0</h3>
+            </div>
+        </div>
+
+        <div class="col-md-3 col-6">
+            <div class="job-card">
+                <h6>Live Jobs</h6>
+                <h3 id="liveJobs">0</h3>
+            </div>
+        </div>
+
+        <div class="col-md-3 col-6">
+            <div class="job-card">
+                <h6>Paused Jobs</h6>
+                <h3 id="pausedJobs">0</h3>
+            </div>
+        </div>
+
+        <div class="col-md-3 col-6">
+            <div class="job-card">
+                <h6>Applications</h6>
+                <h3 id="applications">0</h3>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Job List -->
+
+    <div id="jobsList"></div>
+
+</div>
+
+<script>
+
+// Get logged-in company
+
+const company = JSON.parse(
+    localStorage.getItem("loggedInCompany") || "null"
+);
+
+// Check company login
+
+if (!company) {
+
+    window.location.href = "company-login.html";
+
+} else {
+
+    renderJobs();
+
+}
+
+
+// Get company name and email
+
+function getCompanyName() {
+
+    return String(
+        company.name ||
+        company.companyName ||
+        ""
+    ).trim().toLowerCase();
+
+}
+
+function getCompanyEmail() {
+
+    return String(
+        company.email ||
+        company.companyEmail ||
+        ""
+    ).trim().toLowerCase();
+
+}
+
+
+// Get all saved jobs
+
+function getAllJobs() {
+
+    try {
+
+        return JSON.parse(
+            localStorage.getItem("companyJobs") || "[]"
+        );
+
+    } catch (error) {
+
+        console.error("Error reading company jobs:", error);
+
+        return [];
+
+    }
+
+}
+
+
+// Get jobs belonging to logged-in company
+
+function getJobs() {
+
+    const allJobs = getAllJobs();
+
+    const currentName = getCompanyName();
+
+    const currentEmail = getCompanyEmail();
+
+    return allJobs.filter(job => {
+
+        const jobName = String(
+            job.companyName || job.company || ""
+        ).trim().toLowerCase();
+
+        const jobEmail = String(
+            job.companyEmail || ""
+        ).trim().toLowerCase();
+
+        const nameMatches =
+            currentName &&
+            jobName === currentName;
+
+        const emailMatches =
+            currentEmail &&
+            jobEmail === currentEmail;
+
+        return nameMatches || emailMatches;
+
+    });
+
+}
+
+
+// Save ALL company jobs.
+// Do not overwrite jobs belonging to other companies.
+
+function saveJobs(jobs) {
+
+    localStorage.setItem(
+        "companyJobs",
+        JSON.stringify(jobs)
+    );
+
+}
+
+
+// Update expired jobs
+
+function updateExpiredJobs() {
+
+    const allJobs = getAllJobs();
+
+    let changed = false;
+
+    allJobs.forEach(job => {
+
+        if (
+            job.status === "Live" &&
+            job.expiryDate
+        ) {
+
+            const expiry = new Date(job.expiryDate);
+
+            if (
+                !isNaN(expiry.getTime()) &&
+                expiry <= new Date()
+            ) {
+
+                job.status = "Expired";
+
+                changed = true;
+
+            }
+
+        }
+
+    });
+
+    if (changed) {
+
+        saveJobs(allJobs);
+
+    }
+
+}
+
+
+// Format date
+
+function formatDate(dateValue) {
+
+    if (!dateValue) {
+        return "Not specified";
+    }
+
+    const date = new Date(dateValue);
+
+    if (isNaN(date.getTime())) {
+        return dateValue;
+    }
+
+    return date.toLocaleDateString("en-IN");
+
+}
+
+
+// Update job status using job ID
+
+function updateJob(jobId, newStatus) {
+
+    const allJobs = getAllJobs();
+
+    const job = allJobs.find(
+        j => String(j.id) === String(jobId)
+    );
+
+    if (!job) {
+
+        alert("Job not found.");
+
+        return;
+
+    }
+
+    job.status = newStatus;
+
+    if (newStatus === "Approved") {
+        job.moderationStatus = "Approved";
+    }
+
+    saveJobs(allJobs);
+
+    renderJobs();
+
+}
+
+
+// Pause job
+
+function pauseJob(jobId) {
+
+    if (!confirm("Are you sure you want to pause this job?")) {
+        return;
+    }
+
+    updateJob(jobId, "Paused");
+
+}
+
+
+// Resume job
+
+function resumeJob(jobId) {
+
+    if (!confirm("Do you want to resume this job?")) {
+        return;
+    }
+
+    updateJob(jobId, "Live");
+
+}
+
+
+// Close job
+
+function closeJob(jobId) {
+
+    if (!confirm("Are you sure you want to close this job?")) {
+        return;
+    }
+
+    updateJob(jobId, "Closed");
+
+}
+
+
+// Edit job
+
+function editJob(jobId) {
+
+    const jobs = getJobs();
+
+    const job = jobs.find(
+        j => String(j.id) === String(jobId)
+    );
+
+    if (!job) {
+
+        alert("Job not found.");
+
+        return;
+
+    }
+
+    localStorage.setItem(
+        "jobDraft",
+        JSON.stringify(job)
+    );
+
+    localStorage.setItem(
+        "editingJobId",
+        String(job.id)
+    );
+
+    window.location.href = "post-job.html";
+
+}
+
+ // Renew job
+function renewJob(jobId) {
+
+    const allJobs = getAllJobs();
+
+    const job = allJobs.find(
+        j => String(j.id) === String(jobId)
+    );
+
+    if (!job) {
+        alert("Job not found.");
+        return;
+    }
+
+    if (
+        job.status !== "Closed" &&
+        job.status !== "Expired"
+    ) {
+        alert("Only Closed or Expired jobs can be renewed.");
+        return;
+    }
+
+    if (!company || company.status !== "Verified") {
+        alert("Only verified companies can renew jobs.");
+        return;
+    }
+
+    const credits = Number(company.credits || 0);
+
+    if (credits <= 0) {
+        alert("Insufficient job posting credits.");
+        return;
+    }
+
+    if (!confirm("Renew this job for another 30 days? One credit will be deducted.")) {
+        return;
+    }
+
+    job.status = "Live";
+    job.creditDeducted = true;
+
+    const currentExpiry = new Date(job.expiryDate);
+
+    const baseDate = currentExpiry > new Date()
+        ? currentExpiry
+        : new Date();
+
+    job.expiryDate = new Date(
+        baseDate.getTime() + 30 * 24 * 60 * 60 * 1000
+    ).toISOString();
+
+    job.moderationStatus = "Approved";
+    job.moderationReasons = [];
+
+    company.credits = credits - 1;
+
+    localStorage.setItem(
+        "loggedInCompany",
+        JSON.stringify(company)
+    );
+
+    saveJobs(allJobs);
+
+    alert(
+        "Job renewed successfully! Remaining credits: " +
+        company.credits
+    );
+
+    renderJobs();
+}
+
+// Render jobs on dashboard
+
+function renderJobs() {
+
+    updateExpiredJobs();
+
+    const jobs = getJobs();
+
+    // Update dashboard statistics
+
+    document.getElementById("totalJobs").textContent =
+        jobs.length;
+
+    document.getElementById("liveJobs").textContent =
+        jobs.filter(j => j.status === "Live").length;
+
+    document.getElementById("pausedJobs").textContent =
+        jobs.filter(j => j.status === "Paused").length;
+
+    document.getElementById("applications").textContent =
+        jobs.reduce((sum, job) => {
+
+            return sum +
+                Number(job.applicationCount || 0);
+
+        }, 0);
+
+
+    // Display job cards
+
+    const list = document.getElementById("jobsList");
+
+    list.replaceChildren();
+
+
+    // No jobs available
+
+    if (jobs.length === 0) {
+
+        const empty = document.createElement("div");
+
+        empty.className = "alert alert-info";
+
+        empty.textContent = "No jobs posted yet.";
+
+        list.appendChild(empty);
+
+        return;
+
+    }
+
+
+    jobs.forEach(job => {
+
+        const card = document.createElement("div");
+
+        card.className = "job-card";
+
+
+        // Job title
+
+        const title = document.createElement("h4");
+
+        title.textContent = job.title || "Untitled Job";
+
+
+        // Verified company badge
+
+        const badge = document.createElement("span");
+
+        badge.className = "verified";
+
+        badge.textContent = "✓ Verified Company";
+
+
+        // Job status
+
+        const status = document.createElement("span");
+
+        status.className = "status";
+
+        const jobStatus = job.status || "Live";
+
+        const statusClass = jobStatus
+            .toLowerCase()
+            .trim()
+            .replace(/\s+/g, "-");
+
+        status.classList.add(statusClass);
+
+        status.textContent = jobStatus;
+
+
+        // Location
+
+        const location = document.createElement("p");
+
+        location.textContent =
+            "Location: " +
+            (job.location || "Not specified");
+
+
+        // Salary
+
+        const salary = document.createElement("p");
+
+        salary.textContent =
+            "Salary: ₹" +
+            (job.minSalary || 0) +
+            " - ₹" +
+            (job.maxSalary || 0);
+
+
+        // Expiry date
+
+        const expiry = document.createElement("p");
+
+        expiry.textContent =
+            "Expiry: " +
+            formatDate(job.expiryDate);
+
+
+        // Applications
+
+        const applications = document.createElement("p");
+
+        applications.textContent =
+            "Applications: " +
+            Number(job.applicationCount || 0);
+
+
+        // Buttons
+
+        const buttons = document.createElement("div");
+
+        buttons.className =
+            "mt-3 d-flex gap-2 flex-wrap";
+
+
+        // Edit button
+
+        const editBtn = document.createElement("button");
+
+        editBtn.className = "btn btn-outline-primary";
+
+        editBtn.textContent = "Edit";
+
+        editBtn.onclick = () => editJob(job.id);
+
+        buttons.appendChild(editBtn);
+
+
+        // Pause button
+
+        if (job.status === "Live") {
+
+            const pauseBtn = document.createElement("button");
+
+            pauseBtn.className = "btn btn-outline-warning";
+
+            pauseBtn.textContent = "Pause";
+
+            pauseBtn.onclick = () => pauseJob(job.id);
+
+            buttons.appendChild(pauseBtn);
+
+        }
+
+
+        // Resume button
+
+        if (job.status === "Paused") {
+
+            const resumeBtn = document.createElement("button");
+
+            resumeBtn.className = "btn btn-outline-success";
+
+            resumeBtn.textContent = "Resume";
+
+            resumeBtn.onclick = () => resumeJob(job.id);
+
+            buttons.appendChild(resumeBtn);
+
+        }
+
+
+        // Close button
+
+        if (
+            job.status === "Live" ||
+            job.status === "Paused"
+        ) {
+
+            const closeBtn = document.createElement("button");
+
+            closeBtn.className = "btn btn-outline-danger";
+
+            closeBtn.textContent = "Close";
+
+            closeBtn.onclick = () => closeJob(job.id);
+
+            buttons.appendChild(closeBtn);
+
+        }
+// Renew button
+if (
+    job.status === "Closed" ||
+    job.status === "Expired"
+) {
+    const renewBtn = document.createElement("button");
+
+    renewBtn.className = "btn btn-outline-success";
+    renewBtn.textContent = "Renew";
+    renewBtn.onclick = () => renewJob(job.id);
+
+    buttons.appendChild(renewBtn);
+}
+
+        // Add elements to job card
+
+        card.appendChild(title);
+
+        card.appendChild(badge);
+
+        card.appendChild(status);
+
+        card.appendChild(location);
+
+        card.appendChild(salary);
+
+        card.appendChild(expiry);
+
+        card.appendChild(applications);
+
+        card.appendChild(buttons);
+
+        list.appendChild(card);
+
+    });
+
+}
+
+</script>
+
+</body>
+</html>

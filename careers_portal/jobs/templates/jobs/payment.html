@@ -1,0 +1,310 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Choose a Job Posting Plan</title>
+
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f6f9;
+            margin: 0;
+            padding: 40px 20px;
+            color: #222;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: auto;
+            text-align: center;
+        }
+
+        .plans {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 20px;
+            margin-top: 35px;
+        }
+
+        .plan {
+            background: white;
+            padding: 28px 20px;
+            border-radius: 12px;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+        }
+
+        .price {
+            font-size: 28px;
+            font-weight: bold;
+            margin: 18px 0;
+        }
+
+        .credits {
+            color: #555;
+        }
+
+        .checkout-button {
+            background: #1769aa;
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        .checkout-button:disabled {
+            cursor: not-allowed;
+            opacity: 0.65;
+        }
+
+        .note {
+            margin-top: 30px;
+            color: #666;
+            font-size: 14px;
+        }
+
+        #payment-message {
+            margin-top: 20px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+
+<body>
+
+    <main class="container">
+
+        <h1>Choose Your Job Posting Plan</h1>
+
+        <p>Select a package that suits your hiring requirements.</p>
+
+        <!-- Django CSRF token -->
+        <form id="csrf-form">
+            {% csrf_token %}
+        </form>
+
+        <section class="plans">
+
+            {% for plan_id, plan in plans.items %}
+
+                <article class="plan">
+
+                    <h2>{{ plan.name }}</h2>
+
+                    <div class="price">
+                        ₹{{ plan.price }}
+                    </div>
+
+                    <p class="credits">
+                        {{ plan.job_credits }} Job Credit(s)
+                    </p>
+
+                    <button
+                        type="button"
+                        class="checkout-button"
+                        data-plan-id="{{ plan_id }}"
+                    >
+                        Buy Now
+                    </button>
+
+                </article>
+
+            {% endfor %}
+
+        </section>
+
+        <p class="note">
+            GST is included in the final checkout amount.
+            Payments are securely processed through Razorpay.
+        </p>
+
+        <p id="payment-message"></p>
+
+        <form id="csrf-form" hidden>
+            {% csrf_token %}
+        </form>
+
+    </main>
+
+    <script>
+
+        const csrfToken = document.querySelector(
+            '[name=csrfmiddlewaretoken]'
+        ).value;
+
+        const message = document.getElementById('payment-message');
+
+        // Create a Razorpay order through Django.
+        async function createOrder(planId) {
+
+            const response = await fetch(
+                "{% url 'create_razorpay_order' %}",
+                {
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "X-CSRFToken": csrfToken
+                    },
+
+                    body: new URLSearchParams({
+                        plan_id: planId
+                    })
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.error || "Unable to create order.");
+            }
+
+            return data;
+        }
+
+
+        // Verify payment signature through Django.
+        async function verifyPayment(paymentResponse) {
+
+            const response = await fetch(
+                "{% url 'verify_razorpay_payment' %}",
+                {
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "X-CSRFToken": csrfToken
+                    },
+
+                    body: new URLSearchParams({
+                        razorpay_order_id: paymentResponse.razorpay_order_id,
+                        razorpay_payment_id: paymentResponse.razorpay_payment_id,
+                        razorpay_signature: paymentResponse.razorpay_signature
+                    })
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.error || "Payment verification failed.");
+            }
+
+            return data;
+        }
+
+
+        // Open Razorpay Checkout.
+        function openRazorpayCheckout(orderData, button) {
+
+            if (typeof Razorpay === "undefined") {
+                throw new Error("Razorpay Checkout SDK could not load.");
+            }
+
+            const options = {
+
+                key: orderData.key_id,
+
+                amount: orderData.amount,
+
+                currency: orderData.currency,
+
+                name: "Careers Portal",
+
+                description: orderData.plan_name + " Job Posting Plan",
+
+                order_id: orderData.order_id,
+
+                handler: async function (response) {
+
+                    message.textContent = "Verifying payment...";
+
+                    try {
+
+                        const result = await verifyPayment(response);
+
+                        message.textContent = result.message;
+
+                    } catch (error) {
+
+                        message.textContent = error.message;
+
+                    } finally {
+
+                        button.disabled = false;
+                        button.textContent = "Buy Now";
+
+                    }
+                },
+
+                modal: {
+                    ondismiss: function () {
+                        message.textContent = "Payment window closed.";
+                        button.disabled = false;
+                        button.textContent = "Buy Now";
+                    }
+                },
+
+                theme: {
+                    color: "#1769aa"
+                }
+            };
+
+            const checkout = new Razorpay(options);
+
+            checkout.on("payment.failed", function (response) {
+
+                message.textContent =
+                    response.error.description || "Payment failed.";
+
+                button.disabled = false;
+                button.textContent = "Buy Now";
+
+            });
+
+            checkout.open();
+        }
+
+
+        // Connect all pricing buttons.
+        document.querySelectorAll(".checkout-button").forEach(button => {
+
+            button.addEventListener("click", async function () {
+
+                const planId = this.dataset.planId;
+
+                this.disabled = true;
+                this.textContent = "Please wait...";
+
+                message.textContent = "Creating payment order...";
+
+                try {
+
+                    const orderData = await createOrder(planId);
+
+                    message.textContent = "Opening secure checkout...";
+
+                    openRazorpayCheckout(orderData, this);
+
+                } catch (error) {
+
+                    message.textContent = error.message;
+
+                    this.disabled = false;
+                    this.textContent = "Buy Now";
+
+                }
+
+            });
+
+        });
+
+    </script>
+
+</body>
+</html>
